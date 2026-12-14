@@ -1,9 +1,22 @@
 # HT SEÇİM API
 
-Seçim sonuçlarını servis eden REST API. Reji uygulamasının (HT_SECIM_REJI) veri
-kaynağı; aynı zamanda elle veri girişi için bir yönetim paneli barındırır.
+Seçim sonuçlarını servis eden REST API. Reji uygulamasının (HT_SECIM_REJI) ve C
+ekranının (HT_SECIM_C_EKRAN) veri kaynağı; veriyi besleme servisinden
+(HT_SECIM_BESLEME) alır. Elle düzeltme için bir yönetim paneli de barındırır.
 
-ASP.NET Core 8, SQL Server.
+ASP.NET Core 8, SQL Server Express.
+
+```
+Kaynak DB (webnews_secim)  --salt okunur-->  HT_SECIM_BESLEME
+                                                   |  POST /api/v1/besleme (yazma anahtari)
+                                                   v
+                                             HT_SECIM_API  <-->  SQL Server (HT_SECIM)
+                                                   |  GET /surum, /veri (okuma anahtari)
+                                                   v
+                                     HT_SECIM (reji)   HT_SECIM_C_EKRAN
+```
+
+API kaynak veritabanına hiç bağlanmaz; onu yalnızca besleme okur.
 
 ---
 
@@ -36,10 +49,44 @@ koda göre sıralanır — aynı veri her zaman aynı sonucu verir.
 değildir:
 
 ```
-MV_2023, MV_2018  ->  ITTIFAK, 700    (%7, ittifak toplami uzerinden)
+MV_2023, MV_2018  ->  ITTIFAK, 700    (ittifak toplami uzerinden)
 MV_2015           ->  PARTI,  1000    (%10, parti basina - o yil ittifak yoktu)
 CB_*, REF_*       ->  NULL            (vekil dagitimi yok)
 ```
+
+> 2018'de yasal baraj %10'du; tabloda 700 yazıyor. Sonucu değiştirmiyor
+> (bütün ittifaklar ikisinin de üstünde), ama düzeltilecekse yalnızca
+> `Secim.barajOran` değişir.
+
+**İttifaklar seçime göre tutulur.** Bir partinin ittifakı seçimden seçime
+değişir: İYİ 2018'de Millet'teydi, 2015'te hiç ittifak yoktu. `SecimIttifak`
+tablosu her seçimin kendi üyeliğini tutar (`sql/06_secim_ittifak.sql`), besleme
+`--tanim-aktar` ile kaynaktan doldurur. `/api/v1/veri` her seçimde
+`ittifakUyeleri` alanını gönderir:
+
+```
+"ittifakUyeleri": null                        -> partinin genel ittifaki kullanilir
+"ittifakUyeleri": {}                          -> bu secimde ittifak yok (2015)
+"ittifakUyeleri": {"AKP":"CUMHUR", ...}       -> bu secimin uyeligi
+```
+
+İttifak oranları ve vekil hesabı bu üyelikle yapılır. 06 hiç çalıştırılmamış
+bir veritabanında API yine çalışır; o zaman bütün seçimler `null` döner.
+
+**Vekil dağıtımı yasaya göre değişir.**
+
+```
+2023 (7393 sayili kanun)  ->  il bazinda D'Hondt, dogrudan partiler arasinda
+2018 (7102 sayili kanun)  ->  once ittifaklar (ve ittifaksiz partiler) arasinda,
+                              sonra her ittifakin payi kendi partileri arasinda
+```
+
+Kural `BarajTipi = ITTIFAK` ve yıl < 2022 olan seçimlere uygulanır.
+
+**Model sınırı:** her il tek seçim çevresi sayılır ve 2023 vekil kotaları
+kullanılır. Çok çevreli illerde (İstanbul, Ankara, İzmir…) resmi sonuçtan birkaç
+sandalye sapma olabilir. Örnek, 2018: AKP 297 / CHP 142 / HDP 69 / MHP 48 /
+İYİ 43 / SAADET 1 çıkar (resmi: 295 / 146 / 67 / 49 / 43 / 0).
 
 **Yurtdışı (900) ve gümrük (901)** satırları veride tutulur ve servis edilir,
 ama TÜRKİYE toplamının hesabına katılmaz.
@@ -108,6 +155,30 @@ PUT  /api/v1/yonetim/sonuc/{secim}/{plaka}
 GET  /api/v1/yonetim/degisiklikler?adet=50
 ```
 
+### Besleme (yazma yetkisi ister)
+
+```
+POST /api/v1/besleme             tam anlik goruntu: dogrula, tek transaction'da yaz
+POST /api/v1/besleme/tanimlar    parti / ittifak tanimlari ("dene": true -> yazmaz)
+POST /api/v1/besleme/nabiz       beslemenin tur sonu durumu (veri degistirmez)
+POST /api/v1/besleme/sifirla     acilan sandik ve oylari sifirlar ("onay":"SIFIRLA")
+GET  /api/v1/besleme/gecmis      son denemeler: kabul / red ve nedeni
+```
+
+Reddedilen besleme de **200** döner; cevaptaki `kabul` alanı sonucu söyler. Red
+bir istemci hatası değil, normal bir iş sonucu.
+
+**Geri gitme koruması** kaynağa göre değişir. XML gibi dosya kaynaklarında
+açılan sandık ya da oy azalırsa dosyanın tamamı reddedilir (geç gelen eski
+dosya, ajans sıfırlanması). SQL kaynağında azalma ajansın **düzeltmesi**
+demektir: uyarıyla kabul edilir. Yalnızca toplu çöküş (bir ilin sıfırlanması,
+toplamda büyük düşüş) reddedilir. Eşikler `appsettings.json`'da.
+
+**Nabız:** besleme her turun sonunda karantinadaki illeri ve güncellenemeyen
+seçimleri bildirir. Bu bilgi `/api/v1/surum` cevabındaki `besleme` alanında
+reji ve C ekranına gider; orada **BESLEME UYARISI** olarak görünür. Bellekte
+tutulur; API yeniden başlarsa bir sonraki turda (≈20 sn) yeniden gelir.
+
 ---
 
 ## Neden hem toplu hem ayrıntılı uç var
@@ -128,7 +199,9 @@ beslemeleri (AP, Bundeswahlleiter) de bu yüzden toplu anlık görüntü mantı�
 ## Önbellek ve dayanıklılık
 
 Veri **sürüm numarasına bağlı** olarak önbellekte tutulur. `VeriSurum` tablosunu
-on tablodaki trigger'lar günceller; numara değişmediği sürece veritabanına hiç
+bütün veri tablolarındaki trigger'lar günceller. Besleme yazarken satır başına
+artış baskılanır (`sp_BeslemeBaslat` / `sp_BeslemeBitir`), iş bitince sürüm bir
+kez artar; numara değişmediği sürece veritabanına hiç
 gidilmez, hazır JSON döner.
 
 **Veritabanına ulaşılamazsa hata dönmez.** Elimizdeki son sağlam veri servis
@@ -139,7 +212,7 @@ yayında SQL'in bir anlık takılması ekranı boşaltmamalıdır.
 görünür, ekranda 20 dakikadır aynı sayılar durur. `saglik` ucu bunun için
 `veriYasiDakika` döner ve eşiği geçerse `"durum":"bayat"` der.
 
-On tablo **tek sorguda ve tek SNAPSHOT'ta** okunur — arka arkaya okunsaydı
+Bütün tablolar **tek sorguda ve tek SNAPSHOT'ta** okunur — arka arkaya okunsaydı
 aralarında biri veriyi değiştirdiğinde yarısı eski bir tablo elde edilebilirdi.
 
 ---
@@ -151,7 +224,7 @@ aralarında biri veriyi değiştirdiğinde yarısı eski bir tablo elde edilebil
 | Anahtar | Kim kullanır |
 |---|---|
 | `OkumaAnahtari` | Reji uygulaması, iş ortakları — yalnızca okur |
-| `YazmaAnahtari` | Yönetim paneli, ileride besleme servisi. Okuma yetkisini de kapsar |
+| `YazmaAnahtari` | Yönetim paneli ve besleme servisi. Okuma yetkisini de kapsar |
 
 Ayrı olmalarının sebebi: okuma anahtarı birçok makineye dağıtılır ve er geç
 sızar. Sızan bir anahtarla seçim verisinin değiştirilebilmesi kabul edilemez.
@@ -194,6 +267,7 @@ yeni değer, açıklama. Canlı yayında ekrana yanlış bir sayı düştüğün
 | `03_ham_sandik.sql` | `IlSonucu`'yu yüzdeden ham adede çevirir |
 | `04_degisiklik.sql` | Denetim kaydı tablosu |
 | `05_besleme.sql` | Besleme prosedürleri ve geçmişi — bu olmadan besleme çalışmaz |
+| `06_secim_ittifak.sql` | Seçim bazında ittifak üyeliği (`SecimIttifakKaynak`, `SecimIttifak`) |
 
 ```
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\01_sema.sql
@@ -201,13 +275,38 @@ powershell -File sql\02_aktar.ps1
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\03_ham_sandik.sql
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\04_degisiklik.sql
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\05_besleme.sql
+sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\06_secim_ittifak.sql
 ```
 
 > **Kurulu bir veritabanında 02 ve 03 çalıştırılmaz.** `02_aktar.ps1` başta
 > bütün tabloları boşaltır, sonra `03`'ün kaldırdığı kolona yazmaya çalışıp yarıda
-> kalır: veritabanı boş kalır. `03` de ikinci kez çalışmaz. `01`, `04`, `05`
+> kalır: veritabanı boş kalır. `03` de ikinci kez çalışmaz. `01`, `04`, `05`, `06`
 > tekrar çalıştırılabilir ("yoksa oluştur"); `01` açık bağlantıları koparır, önce
 > API kapatılır.
+
+`02`'nin yüklediği başlangıç verisi **sentetiktir**. Yeni kurulan makinede
+ardından:
+
+1. API'yi başlat (aşağıda, 3. adım)
+2. Besleme klasöründe: `HT_SECIM_BESLEME.exe --tanim-aktar` (deneme, yazmaz),
+   sonra `--tanim-aktar --uygula` — parti, aday ve seçim bazında ittifaklar
+3. Sentetik sayıları temizle; yoksa kaynaktan gelen doğru veri "çöküş" diye
+   reddedilir:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:5188/api/v1/besleme/sifirla" `
+  -Headers @{ "X-API-KEY" = "<yazma anahtari>" } -ContentType "application/json" `
+  -Body '{"secimler":["MV_2023","CB_2023","MV_2018","CB_2018","MV_2015","REF_2017"],"onay":"SIFIRLA"}'
+```
+
+4. Beslemeyi başlat; güncel ve geçmiş seçimler kaynaktan dolar.
+
+### Yedekten kurulum
+
+Kurulu bir makinenin `.bak` yedeği başka makineye doğrudan geri yüklenebilir;
+yukarıdaki adımlara gerek kalmaz. **Hedef makinede aynı ya da daha yeni SQL
+Server sürümü olmalı:** veritabanı SQL Server 2025 Express (17.x) üzerinde;
+bu yedek 2022 ve öncesine yüklenmez.
 
 > **Dikkat:** PowerShell 5.1, BOM'suz dosyaları ANSI sanar ve içindeki Türkçe
 > harfleri bozar. Bu klasördeki script'ler UTF-8 **BOM ile** kaydedilmelidir.
@@ -219,11 +318,20 @@ sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\05_besleme.sql
 ```json
 "ConnectionStrings": { "HtSecim": "Server=localhost\\SQLEXPRESS;Database=HT_SECIM;..." },
 "HtSecim": {
+  "Adres": "http://localhost:5188",
   "OkumaAnahtari": "...",
   "YazmaAnahtari": "...",
   "BayatDakika": 10
 }
 ```
+
+İsteğe bağlı geri gitme ayarları (yazılmazsa varsayılanlar):
+
+| Ayar | Varsayılan | Ne için |
+|---|---|---|
+| `DuzeltmeKabulKaynaklari` | `SQL` | Azalmanın düzeltme sayıldığı kaynaklar |
+| `CokusYuzde` | `1` | Toplam açılan sandık / oy bu yüzdeden fazla düşerse red |
+| `CokusSifirlananIl` | `1` | Açılan sandığı sıfıra inen il sayısı buna ulaşırsa red |
 
 ### 3. Çalıştırma
 
@@ -241,9 +349,11 @@ arkasına konur, kodda bir şey değişmez — reji uygulamasının `api` dosyas
 ## Klasörler
 
 ```
-Controllers/   Veri, Tanimlar, Sonuclar, Yonetim
+Controllers/   Veri, Tanimlar, Sonuclar, Yonetim, Besleme
 Model/         JSON semasi ve cevap tipleri
-Veri/          VeriDeposu (okuma + onbellek), YonetimDeposu (yazma), Hesap, Arama
+Veri/          VeriDeposu (okuma + onbellek), YonetimDeposu (elle yazma),
+               BeslemeDeposu (besleme yazma, geri gitme), TanimDeposu (tanim aktarimi),
+               BeslemeNabzi (besleme uyarilari), Hesap (oran, D'Hondt), Arama
 Guvenlik/      X-API-KEY filtresi ve yetki ayrimi
 wwwroot/       Yonetim paneli
 sql/           Sema ve aktarim script'leri
@@ -253,21 +363,22 @@ sql/           Sema ve aktarim script'leri
 
 ## Yapılmayanlar
 
-Bu bir çalışma projesidir. Gerçek bir seçim gecesine çıkacaksa eksikler:
+Gerçek bir seçim gecesine çıkmadan önce eksikler:
 
-- **Besleme ucu** — veri şu an yalnızca elle giriliyor. `POST /api/v1/besleme`
-  ve yanında **geriye gitme koruması**: paketler tekrarlanır ve sırasız gelir,
-  geç gelen eski bir paket açılan sandığı %60'tan %45'e düşürür
-- **Anormal veri alarmı** — bir ilde bir parti tek güncellemede 20 puan
-  sıçradıysa bu büyük ihtimalle besleme hatasıdır, ekrana düşmeden yakalanmalı
+- **Parti bazında anormal veri alarmı** — beslemede açılan sandık sıçraması
+  uyarısı var; ama bir partinin tek güncellemede 20 puan sıçraması henüz
+  yakalanmıyor
 - **Ambargo bayrağı** — YSK resmi açıklama öncesi ambargo koyar
-- **Windows Service** — API elle başlatılıyor, makine yeniden başlarsa gelmiyor
-- **Prova** — seçim gecesi ilk kez çalıştırılan hiçbir sistem sağ çıkmaz
+- **Windows Service** — API ve besleme elle başlatılıyor, makine yeniden
+  başlarsa gelmiyor
+- **Uçtan uca prova** — seçim gecesi ilk kez çalıştırılan hiçbir sistem sağ
+  çıkmaz
 
 ---
 
 ## Not
 
-Depodaki `veri.json` kaynaklı başlangıç verisi **sentetiktir**, gerçek YSK
-sonuçları değildir. Ulusal oranlar gerçek seçimlerden alınmış, il dağılımları
-tutarlılık kuralları korunacak şekilde üretilmiştir.
+Depodaki `sql/veri.json` yalnızca **ilk kurulumun başlangıç verisidir** ve
+sentetiktir; il, parti, aday ve seçim tanımlarını getirir. Gerçek sonuçlar
+kaynak veritabanından besleme ile gelir; kurulumdan sonra sentetik sayılar
+`sifirla` ile temizlenir.
