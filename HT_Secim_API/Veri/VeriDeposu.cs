@@ -374,11 +374,25 @@ public sealed class VeriDeposu
             satir.Oylar.Add(new Oy { Kod = r.GetString(2), OySayisi = r.GetInt64(3) });
         }
 
+        // 11) Secim bazinda ittifak uyeligi. Kaynak satiri olan secimde uyelik
+        // buradan (bos olabilir: o secimde ittifak yok); olmayanda null kalir
+        // ve genel uyelik (Parti.ittifakKod) kullanilir.
+        await r.NextResultAsync(iptal);
+        while (await r.ReadAsync(iptal))
+        {
+            if (!secimler.TryGetValue(r.GetString(0), out Model.Secim? s)) continue;
+
+            s.IttifakUyeleri ??= new Dictionary<string, string>(StringComparer.Ordinal);
+
+            if (!r.IsDBNull(1) && !r.IsDBNull(2)) s.IttifakUyeleri[r.GetString(1)] = r.GetString(2);
+        }
+
         await r.CloseAsync();
         await tx.CommitAsync(iptal);
 
         // Turetilmis degerler: oran, gecerli oy, TURKIYE satiri, vekil.
-        foreach (Model.Secim s in veri.Secimler) Hesap.Tamamla(s, kotalar, ittifakHaritasi);
+        foreach (Model.Secim s in veri.Secimler)
+            Hesap.Tamamla(s, kotalar, s.IttifakUyeleri ?? ittifakHaritasi);
 
         return veri;
     }
@@ -415,5 +429,13 @@ SELECT secimKod, plaka, toplamSandik, acilanSandik, secmenSayisi, gecersizOy, gu
   FROM dbo.IlSonucu ORDER BY secimKod, plaka;
 
 SELECT secimKod, plaka, kod, oy FROM dbo.Oy ORDER BY secimKod, plaka, oy DESC, kod;
+
+IF OBJECT_ID('dbo.SecimIttifakKaynak') IS NOT NULL AND OBJECT_ID('dbo.SecimIttifak') IS NOT NULL
+    SELECT k.secimKod, s.partiKod, s.ittifakKod
+      FROM dbo.SecimIttifakKaynak k
+      LEFT JOIN dbo.SecimIttifak s ON s.secimKod = k.secimKod
+     ORDER BY k.secimKod, s.partiKod;
+ELSE
+    SELECT CAST(NULL AS NVARCHAR(32)), CAST(NULL AS NVARCHAR(32)), CAST(NULL AS NVARCHAR(32)) WHERE 1 = 0;
 ";
 }

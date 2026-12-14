@@ -17,11 +17,13 @@ namespace HT_Secim_API.Controllers;
 public sealed class VeriController : ControllerBase
 {
     private readonly VeriDeposu depo;
+    private readonly BeslemeNabzi nabiz;
     private readonly int bayatDakika;
 
-    public VeriController(VeriDeposu depo, IConfiguration yapilandirma)
+    public VeriController(VeriDeposu depo, BeslemeNabzi nabiz, IConfiguration yapilandirma)
     {
         this.depo = depo;
+        this.nabiz = nabiz;
 
         // Veri bu kadar dakikadir degismiyorsa besleme durmus olabilir.
         bayatDakika = yapilandirma.GetValue("HtSecim:BayatDakika", 10);
@@ -87,13 +89,22 @@ public sealed class VeriController : ControllerBase
     {
         // Onbellek uzerinden gidiyor: veritabani dususe bile son bilinen
         // surum donuyor, reji uygulamasi bosluga dusmuyor.
-        await depo.VeriAsync(iptal);
+        SecimVerisi v = await depo.VeriAsync(iptal);
+
+        Dictionary<int, string> adlar = v.Iller
+            .GroupBy(i => i.Plaka)
+            .ToDictionary(g => g.Key, g => g.First().Ad ?? "");
 
         return new SurumBilgisi
         {
             Surum      = (await depo.VeriJsonAsync(iptal)).surum,
             Guncelleme = depo.VeriZamani,
-            Aciklama   = depo.SonHata is null ? null : "onbellekten (veritabani yok)"
+            Aciklama   = depo.SonHata is null ? null : "onbellekten (veritabani yok)",
+
+            // Surumu DEGISTIRMIYOR: reji surum numarasina bakip veri cekiyor,
+            // uyarilar ayri alanda.
+            Besleme    = nabiz.Durum(p => adlar.TryGetValue(p, out string? ad) && ad.Length > 0
+                                          ? ad : "plaka " + p)
         };
     }
 

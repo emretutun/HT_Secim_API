@@ -14,9 +14,13 @@ namespace HT_Secim_API.Veri;
 ///      ekrana veremez.
 ///   2. TEK SURUM ARTISI - aktarim boyunca surum baskilanir, sonunda bir
 ///      kez artar. C ekrani ya tamamen eskiyi ya tamamen yeniyi gorur.
-///   3. GERI GITMEZ - acilan sandik ve oylar azalamaz. Bu tek kural,
+///   3. GERI GITME KAYNAGA GORE -
+///      XML gibi dosya kaynaklarinda acilan sandik ve oylar azalamaz:
 ///      gec gelen eski dosya ve ajans sifirlanmasi gibi hatalarin cogunu
-///      yakaliyor.
+///      bu yakaliyor.
+///      SQL kaynaginda eski veri gelemez (her okuma kaynagin o anki hali),
+///      azalma ajans DUZELTMESI demek: uyariyla kabul ediliyor. Yalnizca
+///      toplu cokus (il sifirlanmasi, buyuk toplam dusus) reddediliyor.
 ///
 /// Dogrulama YAZMADAN ONCE, ayni transaction icinde yapiliyor: gecici
 /// tablolara yuklenip canli tabloyla karsilastiriliyor, sorun varsa
@@ -27,6 +31,15 @@ public sealed class BeslemeDeposu
     private readonly string baglanti;
     private readonly ILogger<BeslemeDeposu> log;
 
+    /// <summary> Azalmanin duzeltme sayildigi kaynaklarin on ekleri (SQL/2 -> "SQL"). </summary>
+    private readonly string[] duzeltmeKaynaklari;
+
+    /// <summary> Bir secimde toplam acilan sandik ya da toplam oy bu yuzdeden fazla duserse cokus. </summary>
+    private readonly double cokusYuzde;
+
+    /// <summary> Acilan sandigi sifira inen il sayisi buna ulasirsa cokus. </summary>
+    private readonly int cokusSifirlananIl;
+
     public BeslemeDeposu(IConfiguration yapilandirma, ILogger<BeslemeDeposu> log)
     {
         this.log = log;
@@ -34,7 +47,20 @@ public sealed class BeslemeDeposu
         baglanti = yapilandirma.GetConnectionString("HtSecim")
                    ?? throw new InvalidOperationException(
                        "appsettings.json icinde ConnectionStrings:HtSecim tanimli degil.");
+
+        duzeltmeKaynaklari = (yapilandirma["HtSecim:DuzeltmeKabulKaynaklari"] ?? "SQL")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        cokusYuzde        = yapilandirma.GetValue("HtSecim:CokusYuzde", 1.0);
+        cokusSifirlananIl = yapilandirma.GetValue("HtSecim:CokusSifirlananIl", 1);
+
+        log.LogInformation(
+            "Geri gitme: duzeltme kabul edilen kaynaklar [{Kaynaklar}], cokus esigi %{Yuzde} / {Il} il",
+            string.Join(", ", duzeltmeKaynaklari), cokusYuzde, cokusSifirlananIl);
     }
+
+    private bool DuzeltmeKabulEdilir(string kaynak) =>
+        duzeltmeKaynaklari.Any(k => kaynak.StartsWith(k, StringComparison.OrdinalIgnoreCase));
 
     public async Task<BeslemeCevabi> UygulaAsync(BeslemeIstegi istek, CancellationToken iptal)
     {
@@ -63,7 +89,7 @@ public sealed class BeslemeDeposu
             await YukleAsync(cn, tx, istek, iptal);
 
             // --- geri gitme ve bilinmeyen kod kontrolleri
-            string? redSebebi = await CanliylaKarsilastirAsync(cn, tx, cevap, iptal);
+            string? redSebebi = await CanliylaKarsilastirAsync(cn, tx, istek, cevap, iptal);
 
             if (redSebebi is not null)
             {
@@ -251,35 +277,52 @@ CREATE TABLE #GelenOy
     /// <summary>
     /// Gelen veriyi canlı veriyle karsilastirir.
     ///
-    /// GERI GITME: bir ilde acilan sandik ya da bir kalemin oyu kayitli
-    /// degerden dusukse dosyanin TAMAMI reddedilir. Tek bir ili duzeltip
-    /// gerisini almak, ekranda birbirini tutmayan sayilar birakirdi.
+    /// GERI GITME (kaynaga gore):
+    ///
+    ///   Dosya kaynagi (XML): bir ilde acilan sandik ya da bir kalemin oyu
+    ///   kayitli degerden dusukse dosyanin TAMAMI reddedilir. Orada dusus
+    ///   buyuk ihtimalle gec gelen eski dosya.
+    ///
+    ///   SQL kaynagi: dusus ajansin duzeltmesi, kabul edilip UYARI olarak
+    ///   bildiriliyor. Yalnizca toplu cokus reddediliyor: acilan sandigi
+    ///   sifira inen il ya da secim toplaminda buyuk dusus. Ikisi de
+    ///   duzeltme degil, ajansin sifirlanmasi ya da bozuk okuma isareti.
     ///
     /// Bilinmeyen secim / il / kalem kodu reddettirmiyor, uyari uretiyor:
     /// ajans yeni bir parti eklediginde butun gece durmamali.
     /// </summary>
-    private static async Task<string?> CanliylaKarsilastirAsync(SqlConnection cn, SqlTransaction tx,
-        BeslemeCevabi cevap, CancellationToken iptal)
+    private async Task<string?> CanliylaKarsilastirAsync(SqlConnection cn, SqlTransaction tx,
+        BeslemeIstegi istek, BeslemeCevabi cevap, CancellationToken iptal)
     {
-        // --- acilan sandik geriye gitmis mi
-        string? geri = await TekDegerAsync(cn, tx, @"
+        if (DuzeltmeKabulEdilir(istek.Kaynak))
+        {
+            string? cokus = await CokusVarMiAsync(cn, tx, iptal);
+            if (cokus is not null) return cokus;
+
+            await DuzeltmeleriTopla(cn, tx, cevap, iptal);
+        }
+        else
+        {
+            // --- acilan sandik geriye gitmis mi
+            string? geri = await TekDegerAsync(cn, tx, @"
 SELECT TOP 1 CONCAT(g.secimKod, '/', g.plaka, ': acilan sandik ',
                     c.acilanSandik, ' -> ', g.acilanSandik, ' (geri gitti)')
   FROM #Gelen g
   JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
  WHERE g.acilanSandik < c.acilanSandik;", iptal);
 
-        if (geri is not null) return geri;
+            if (geri is not null) return geri;
 
-        // --- oy geriye gitmis mi
-        geri = await TekDegerAsync(cn, tx, @"
+            // --- oy geriye gitmis mi
+            geri = await TekDegerAsync(cn, tx, @"
 SELECT TOP 1 CONCAT(g.secimKod, '/', g.plaka, '/', g.kod, ': oy ',
                     c.oy, ' -> ', g.oy, ' (geri gitti)')
   FROM #GelenOy g
   JOIN dbo.Oy c ON c.secimKod = g.secimKod AND c.plaka = g.plaka AND c.kod = g.kod
  WHERE g.oy < c.oy;", iptal);
 
-        if (geri is not null) return geri;
+            if (geri is not null) return geri;
+        }
 
         // --- tanimsiz secim: bunlar yazilamaz, yabanci anahtar engeller
         string? tanimsizSecim = await TekDegerAsync(cn, tx, @"
@@ -301,6 +344,94 @@ SELECT TOP 1 CONCAT('tanimsiz plaka: ', g.plaka)
         await UyarilariTopla(cn, tx, cevap, iptal);
 
         return null;
+    }
+
+    /// <summary>
+    /// Toplu cokus: duzeltme sayilamayacak kadar buyuk dusus. Secim bazinda
+    /// bakiliyor; sebep metni doner, yoksa null.
+    ///
+    /// Dususler NET degil tek tek toplaniyor: bir ilde dusus baska ilde
+    /// artisla ortulmesin.
+    /// </summary>
+    private async Task<string?> CokusVarMiAsync(SqlConnection cn, SqlTransaction tx, CancellationToken iptal)
+    {
+        await using SqlCommand komut = new(@"
+WITH s AS (
+    SELECT g.secimKod,
+           SUM(CAST(c.acilanSandik AS BIGINT))                                           AS mevcut,
+           SUM(CASE WHEN g.acilanSandik < c.acilanSandik
+                    THEN CAST(c.acilanSandik - g.acilanSandik AS BIGINT) ELSE 0 END)     AS dusus,
+           SUM(CASE WHEN c.acilanSandik > 0 AND g.acilanSandik = 0 THEN 1 ELSE 0 END)    AS sifirlanan
+      FROM #Gelen g
+      JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
+     GROUP BY g.secimKod
+), o AS (
+    SELECT g.secimKod,
+           SUM(c.oy)                                                AS mevcut,
+           SUM(CASE WHEN g.oy < c.oy THEN c.oy - g.oy ELSE 0 END)   AS dusus
+      FROM #GelenOy g
+      JOIN dbo.Oy c ON c.secimKod = g.secimKod AND c.plaka = g.plaka AND c.kod = g.kod
+     GROUP BY g.secimKod
+)
+SELECT TOP 1 sebep FROM (
+    SELECT 1 AS oncelik, CONCAT(secimKod, ': ', sifirlanan,
+           ' ilde acilan sandik sifira indi (cokus, reddedildi)') AS sebep
+      FROM s WHERE sifirlanan >= @sifirIl
+    UNION ALL
+    SELECT 2, CONCAT(secimKod, ': acilan sandik toplami ', dusus, ' / ', mevcut,
+           ' dustu (cokus, reddedildi)')
+      FROM s WHERE mevcut > 0 AND dusus * 100.0 > mevcut * @yuzde
+    UNION ALL
+    SELECT 3, CONCAT(secimKod, ': oy toplami ', dusus, ' / ', mevcut,
+           ' dustu (cokus, reddedildi)')
+      FROM o WHERE mevcut > 0 AND dusus * 100.0 > mevcut * @yuzde
+) x
+ORDER BY oncelik;", cn, tx);
+
+        komut.Parameters.AddWithValue("@sifirIl", cokusSifirlananIl);
+        komut.Parameters.AddWithValue("@yuzde", cokusYuzde);
+
+        object? sonuc = await komut.ExecuteScalarAsync(iptal);
+        return sonuc is null || sonuc is DBNull ? null : sonuc.ToString();
+    }
+
+    /// <summary>
+    /// Kabul edilen dususleri uyari olarak yazar: operator "rakam neden
+    /// dustu" diye sordugunda cevap besleme gecmisinde ve log'da olsun.
+    /// </summary>
+    private async Task DuzeltmeleriTopla(SqlConnection cn, SqlTransaction tx,
+        BeslemeCevabi cevap, CancellationToken iptal)
+    {
+        await using SqlCommand komut = new(@"
+SELECT CONCAT(g.secimKod, '/', g.plaka, ': acilan sandik ', c.acilanSandik, ' -> ', g.acilanSandik)
+  FROM #Gelen g
+  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
+ WHERE g.acilanSandik < c.acilanSandik
+UNION ALL
+SELECT CONCAT(g.secimKod, '/', g.plaka, '/', g.kod, ': oy ', c.oy, ' -> ', g.oy)
+  FROM #GelenOy g
+  JOIN dbo.Oy c ON c.secimKod = g.secimKod AND c.plaka = g.plaka AND c.kod = g.kod
+ WHERE g.oy < c.oy;", cn, tx);
+
+        List<string> dususler = new();
+
+        await using (SqlDataReader r = await komut.ExecuteReaderAsync(iptal))
+            while (await r.ReadAsync(iptal))
+                dususler.Add(r.GetString(0));
+
+        if (dususler.Count == 0) return;
+
+        foreach (string d in dususler.Take(10))
+        {
+            cevap.Uyarilar.Add("DUZELTME " + d);
+            log.LogWarning("DUZELTME kabul edildi: {Dusus}", d);
+        }
+
+        if (dususler.Count > 10)
+        {
+            cevap.Uyarilar.Add($"DUZELTME ... toplam {dususler.Count} dusus");
+            log.LogWarning("DUZELTME: toplam {Adet} dusus, ilk 10'u yazildi", dususler.Count);
+        }
     }
 
     private static async Task UyarilariTopla(SqlConnection cn, SqlTransaction tx,

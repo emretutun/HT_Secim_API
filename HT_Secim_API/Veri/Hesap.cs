@@ -164,6 +164,8 @@ public static class Hesap
     {
         HashSet<string> girenler = BarajiGecenler(ulke, secim, partininIttifaki);
 
+        bool ittifakOnce = IttifakOnceDagitilir(secim);
+
         var ulkeVekil = new Dictionary<string, int>(StringComparer.Ordinal);
 
         foreach (IlSonucu satir in secim.Sonuclar)
@@ -171,7 +173,8 @@ public static class Hesap
             if (!UlkeToplaminaGirer(satir.Plaka)) continue;
             if (!vekilKotasi.TryGetValue(satir.Plaka, out int kota) || kota <= 0) continue;
 
-            DHondt(satir, kota, girenler);
+            if (ittifakOnce) DHondtIttifakOnce(satir, kota, girenler, partininIttifaki);
+            else DHondt(satir, kota, girenler);
 
             foreach (Oy o in satir.Oylar)
             {
@@ -241,6 +244,59 @@ public static class Hesap
         List<Oy> yarisanlar = satir.Oylar
             .Where(o => girenler.Contains(o.Kod) && o.OySayisi > 0)
             .ToList();
+
+        Dagit(yarisanlar, sandalye);
+    }
+
+    /// <summary>
+    /// 2022 oncesi kural (7102 sayili kanun, 2018 secimi): ilde sandalyeler
+    /// ONCE ittifaklar ve ittifaksiz partiler arasinda D'Hondt ile dagitilir,
+    /// SONRA her ittifakin aldigi sandalyeler kendi partileri arasinda yine
+    /// D'Hondt ile paylastirilir. 2022 degisikliginden (7393) beri dogrudan
+    /// parti bazinda dagitiliyor (2023).
+    /// </summary>
+    private static bool IttifakOnceDagitilir(Secim secim) =>
+        secim.BarajTipi == "ITTIFAK" && secim.Yil > 0 && secim.Yil < 2022;
+
+    private static void DHondtIttifakOnce(IlSonucu satir, int sandalye, HashSet<string> girenler,
+                                          IReadOnlyDictionary<string, string> partininIttifaki)
+    {
+        foreach (Oy o in satir.Oylar) o.Vekil = 0;
+
+        List<Oy> yarisanlar = satir.Oylar
+            .Where(o => girenler.Contains(o.Kod) && o.OySayisi > 0)
+            .ToList();
+
+        // Birim: ittifak (uyelerinin toplami) ya da ittifaksiz parti.
+        var birimUyeleri = new Dictionary<string, List<Oy>>(StringComparer.Ordinal);
+
+        foreach (Oy o in yarisanlar)
+        {
+            string birim = partininIttifaki.TryGetValue(o.Kod, out string? it) && !string.IsNullOrEmpty(it)
+                ? "ITTIFAK:" + it
+                : "PARTI:" + o.Kod;
+
+            if (!birimUyeleri.TryGetValue(birim, out List<Oy>? l)) birimUyeleri[birim] = l = new List<Oy>();
+            l.Add(o);
+        }
+
+        List<Oy> birimler = birimUyeleri
+            .Select(kv => new Oy { Kod = kv.Key, OySayisi = kv.Value.Sum(o => o.OySayisi) })
+            .ToList();
+
+        Dagit(birimler, sandalye);
+
+        foreach (Oy b in birimler)
+        {
+            if (b.Vekil == 0) continue;
+            Dagit(birimUyeleri[b.Kod], b.Vekil);
+        }
+    }
+
+    /// <summary> Verilen kalemler arasinda sandalye kadar D'Hondt turu. </summary>
+    private static void Dagit(List<Oy> yarisanlar, int sandalye)
+    {
+        foreach (Oy o in yarisanlar) o.Vekil = 0;
 
         if (yarisanlar.Count == 0) return;
 

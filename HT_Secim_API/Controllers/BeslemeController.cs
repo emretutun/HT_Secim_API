@@ -20,12 +20,48 @@ namespace HT_Secim_API.Controllers;
 public sealed class BeslemeController : ControllerBase
 {
     private readonly BeslemeDeposu depo;
+    private readonly BeslemeNabzi nabiz;
+    private readonly TanimDeposu tanimlar;
     private readonly ILogger<BeslemeController> log;
 
-    public BeslemeController(BeslemeDeposu depo, ILogger<BeslemeController> log)
+    public BeslemeController(BeslemeDeposu depo, BeslemeNabzi nabiz, TanimDeposu tanimlar,
+        ILogger<BeslemeController> log)
     {
         this.depo = depo;
+        this.nabiz = nabiz;
+        this.tanimlar = tanimlar;
         this.log = log;
+    }
+
+    /// <summary>
+    /// Kaynaktaki ittifak tanimlarini bizim veritabanina yazar. Yalnizca
+    /// Parti.ittifakKod degisir; ad, renk ve Viz yollari korunur. Bizde
+    /// olmayan parti / ittifak gorselsiz eklenir.
+    ///
+    /// "dene": true (varsayilan) ise hicbir sey yazilmaz, yalnizca ne
+    /// degisecegi doner.
+    /// </summary>
+    [HttpPost("tanimlar")]
+    public async Task<ActionResult<TanimAktarCevabi>> Tanimlar(
+        [FromBody] TanimAktarIstegi istek, CancellationToken iptal)
+    {
+        if (!ModelState.IsValid) return BadRequest(new TanimAktarCevabi { Aciklama = "Istek bicimi gecersiz." });
+
+        return await tanimlar.AktarAsync(istek, iptal);
+    }
+
+    /// <summary>
+    /// Besleme servisinin tur sonu durumu: karantinadaki iller ve
+    /// guncellenemeyen secimler. Veri degistirmez, surum artirmaz;
+    /// yalnizca /surum cevabindaki uyarilari besler.
+    /// </summary>
+    [HttpPost("nabiz")]
+    public IActionResult Nabiz([FromBody] NabizIstegi istek)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+
+        nabiz.Kaydet(istek);
+        return NoContent();
     }
 
     /// <summary>

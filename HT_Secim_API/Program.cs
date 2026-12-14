@@ -29,6 +29,12 @@ builder.Services.AddScoped<YonetimDeposu>();
 // Ajanstan gelen tam anlik goruntuyu atomik olarak uygular.
 builder.Services.AddScoped<BeslemeDeposu>();
 
+// Beslemenin son nabzi (karantina, atlanan turlar). Bellekte, tekil.
+builder.Services.AddSingleton<BeslemeNabzi>();
+
+// Kaynaktan ittifak tanimlarini aktarir (besleme --tanim-aktar).
+builder.Services.AddScoped<TanimDeposu>();
+
 builder.Services.AddControllers(secenek =>
 {
     // Butun uclar X-API-KEY istiyor.

@@ -185,21 +185,29 @@ yeni değer, açıklama. Canlı yayında ekrana yanlış bir sayı düştüğün
 
 ### 1. Veritabanı
 
-`sql/` klasöründeki script'ler sırayla:
+`sql/` klasöründeki script'ler **sırayla, yalnızca boş makinede, bir kez**:
 
 | Dosya | İş |
 |---|---|
 | `01_sema.sql` | Veritabanı, 11 tablo, sürüm trigger'ları, snapshot izolasyonu |
-| `02_aktar.ps1` | `veri.json` → veritabanı (başlangıç verisi) |
+| `02_aktar.ps1` | `veri.json` (aynı klasördeki) → veritabanı (başlangıç verisi) |
 | `03_ham_sandik.sql` | `IlSonucu`'yu yüzdeden ham adede çevirir |
 | `04_degisiklik.sql` | Denetim kaydı tablosu |
+| `05_besleme.sql` | Besleme prosedürleri ve geçmişi — bu olmadan besleme çalışmaz |
 
 ```
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\01_sema.sql
 powershell -File sql\02_aktar.ps1
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\03_ham_sandik.sql
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\04_degisiklik.sql
+sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\05_besleme.sql
 ```
+
+> **Kurulu bir veritabanında 02 ve 03 çalıştırılmaz.** `02_aktar.ps1` başta
+> bütün tabloları boşaltır, sonra `03`'ün kaldırdığı kolona yazmaya çalışıp yarıda
+> kalır: veritabanı boş kalır. `03` de ikinci kez çalışmaz. `01`, `04`, `05`
+> tekrar çalıştırılabilir ("yoksa oluştur"); `01` açık bağlantıları koparır, önce
+> API kapatılır.
 
 > **Dikkat:** PowerShell 5.1, BOM'suz dosyaları ANSI sanar ve içindeki Türkçe
 > harfleri bozar. Bu klasördeki script'ler UTF-8 **BOM ile** kaydedilmelidir.

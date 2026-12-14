@@ -114,6 +114,13 @@ public sealed class Secim
     [JsonPropertyName("sonuclar")] public List<IlSonucu> Sonuclar { get; set; } = new();
 
     /// <summary>
+    /// Bu secimin kendi ittifak uyeligi: parti kodu -> ittifak kodu.
+    /// null: secim bazinda tanimli degil, partinin "ittifak" alani gecerli.
+    /// Bos sozluk: bu secimde ittifak yok (2015).
+    /// </summary>
+    [JsonPropertyName("ittifakUyeleri")] public Dictionary<string, string>? IttifakUyeleri { get; set; }
+
+    /// <summary>
     /// Baraj kurali. JSON'a yazilmiyor - reji uygulamasinin isine yaramiyor,
     /// yalnizca vekil hesabinda kullaniliyor.
     /// </summary>
@@ -176,4 +183,19 @@ public sealed class SurumBilgisi
     [JsonPropertyName("surum")]      public int Surum { get; set; }
     [JsonPropertyName("guncelleme")] public DateTime Guncelleme { get; set; }
     [JsonPropertyName("aciklama")]   public string? Aciklama { get; set; }
+
+    /// <summary> Besleme servisinin durumu: uyari varsa reji ve C ekrani gosterir. </summary>
+    [JsonPropertyName("besleme")]    public BeslemeDurumu? Besleme { get; set; }
+}
+
+public sealed class BeslemeDurumu
+{
+    /// <summary> Son nabizdan bu yana gecen sure (sn). Hic nabiz gelmediyse null. </summary>
+    [JsonPropertyName("sonNabizSaniye")] public int? SonNabizSaniye { get; set; }
+
+    /// <summary> Besleme bir suredir haber vermiyor. </summary>
+    [JsonPropertyName("sessiz")]         public bool Sessiz { get; set; }
+
+    /// <summary> Ekranda gosterilecek uyarilar. Bossa her sey yolunda. </summary>
+    [JsonPropertyName("uyarilar")]       public List<string> Uyarilar { get; set; } = new();
 }

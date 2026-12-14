@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 #
 # Kullanim:  powershell -File 02_aktar.ps1
 
-$json   = 'C:\Users\metutun\Desktop\HT_SECIM\HT_SECIM\veri.json'
+$json   = Join-Path $PSScriptRoot 'veri.json'   # sql\ klasorundeki kopya
 $sunucu = 'localhost\SQLEXPRESS'
 $cs     = "Server=$sunucu;Database=HT_SECIM;Integrated Security=true;TrustServerCertificate=true"
 
