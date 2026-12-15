@@ -124,7 +124,7 @@ public sealed class BeslemeDeposu
             cevap.OySatiri = await Calistir(cn, tx, SQL_OY_MERGE, iptal);
 
             if (DuzeltmeKabulEdilir(istek.Kaynak))
-                await KaldirilanSatirlariSifirlaAsync(cn, tx, cevap, iptal);
+                await KaldirilanlariBildirAsync(cn, tx, cevap, iptal);
 
             string aciklama = $"besleme {istek.Kaynak} #{istek.Sira}";
 
@@ -243,6 +243,15 @@ CREATE TABLE #GelenOy
     kod      NVARCHAR(32) NOT NULL,
     oy       BIGINT       NOT NULL,
     PRIMARY KEY (secimKod, plaka, kod)
+);
+
+CREATE TABLE #Kaldirilan
+(
+    secimKod NVARCHAR(32) NOT NULL,
+    plaka    INT          NOT NULL,
+    kod      NVARCHAR(32) NOT NULL,
+    oy       BIGINT       NOT NULL,
+    PRIMARY KEY (secimKod, plaka, kod)
 );", iptal);
     }
 
@@ -318,6 +327,10 @@ CREATE TABLE #GelenOy
     {
         if (DuzeltmeKabulEdilir(istek.Kaynak))
         {
+            // Kaynakta kaldirilan kalemler "0 oy" olarak pakete eklenir; boylece
+            // asagidaki butun dusus kontrollerinden (il bekletme, cokus) gecerler.
+            await KaldirilanSatirlariEkleAsync(cn, tx, iptal);
+
             await SorunluIlleriBekletAsync(cn, tx, istek, cevap, iptal);
 
             string? cokus = await CokusVarMiAsync(cn, tx, iptal);
@@ -551,7 +564,9 @@ UNION ALL
 SELECT CONCAT(g.secimKod, '/', g.plaka, '/', g.kod, ': oy ', c.oy, ' -> ', g.oy)
   FROM #GelenOy g
   JOIN dbo.Oy c ON c.secimKod = g.secimKod AND c.plaka = g.plaka AND c.kod = g.kod
- WHERE g.oy < c.oy;", cn, tx);
+ WHERE g.oy < c.oy
+   AND NOT EXISTS (SELECT 1 FROM #Kaldirilan k
+                    WHERE k.secimKod = g.secimKod AND k.plaka = g.plaka AND k.kod = g.kod);", cn, tx);
 
         List<string> dususler = new();
 
@@ -610,7 +625,8 @@ USING #Gelen AS g
        Gelmeyene burada DOKUNULMUYOR: ajans bir partiyi o turda gondermediyse
        kayitli degeri silmek yerine yerinde birakiyoruz - eksik gonderim
        ekranda o partiyi sifirlamamali. Gonderimin eksiksiz oldugu kanitlanan
-       illerde kaynakta kalmayan kalemi KaldirilanSatirlariSifirlaAsync sifirlar. */
+       illerde kaynakta kalmayan kalem KaldirilanSatirlariEkleAsync ile pakete
+       "0 oy" olarak eklenir ve buradan sifirlanir. */
     private const string SQL_OY_MERGE = @"
 MERGE dbo.Oy AS h
 USING (SELECT g.* FROM #GelenOy g
@@ -623,7 +639,7 @@ USING (SELECT g.* FROM #GelenOy g
       INSERT (secimKod, plaka, kod, oy) VALUES (g.secimKod, g.plaka, g.kod, g.oy);";
 
     /// <summary>
-    /// Kaynakta artik OLMAYAN kalemlerin kayitli oyunu sifirlar.
+    /// Kaynakta artik OLMAYAN kalemleri pakete "0 oy" olarak ekler.
     ///
     /// Oy MERGE'u gelmeyen satira dokunmuyor (eksik gonderim ekranda partiyi
     /// sifirlamasin diye). Ama ajans bir duzeltmede partinin satirini tamamen
@@ -635,16 +651,19 @@ USING (SELECT g.* FROM #GelenOy g
     /// olmayan kalem gercekten yoktur. Toplam tutmuyorsa (gumruk gibi bilinen
     /// istisnalar, yarim gonderim) hicbir seye dokunulmaz, eski kural gecerli.
     ///
+    /// Satir dogrudan sifirlanmiyor, pakete ekleniyor: boylece kaldirilan bir
+    /// satir da "0 olarak gonderilmis" bir satirla AYNI dusus kontrollerinden
+    /// gecer. Ajans buyuk bir partinin satirini yanlislikla silerse il
+    /// bekletilir, yaygin ise paket reddedilir.
+    ///
     /// Yalnizca SQL kaynaginda: orada okunan hep kaynagin o anki halidir.
     /// </summary>
-    private async Task KaldirilanSatirlariSifirlaAsync(SqlConnection cn, SqlTransaction tx,
-        BeslemeCevabi cevap, CancellationToken iptal)
+    private static async Task KaldirilanSatirlariEkleAsync(SqlConnection cn, SqlTransaction tx,
+        CancellationToken iptal)
     {
-        // Tabloda tetikleyici oldugu icin UPDATE ... OUTPUT kullanilamiyor:
-        // once sifirlanacak satirlar ayrilir, sonra guncellenir.
-        await using SqlCommand komut = new(@"
+        await Calistir(cn, tx, @"
+INSERT #Kaldirilan (secimKod, plaka, kod, oy)
 SELECT h.secimKod, h.plaka, h.kod, h.oy
-  INTO #Kaldirilan
   FROM dbo.Oy h
   JOIN #Gelen g ON g.secimKod = h.secimKod AND g.plaka = h.plaka
   JOIN (SELECT secimKod, plaka, SUM(oy) AS toplam
@@ -655,16 +674,21 @@ SELECT h.secimKod, h.plaka, h.kod, h.oy
    AND NOT EXISTS (SELECT 1 FROM #GelenOy x
                     WHERE x.secimKod = h.secimKod AND x.plaka = h.plaka AND x.kod = h.kod);
 
-UPDATE h
-   SET h.oy = 0
-  FROM dbo.Oy h
-  JOIN #Kaldirilan k ON k.secimKod = h.secimKod AND k.plaka = h.plaka AND k.kod = h.kod;
+INSERT #GelenOy (secimKod, plaka, kod, oy)
+SELECT secimKod, plaka, kod, 0 FROM #Kaldirilan;", iptal);
+    }
 
-SELECT CONCAT(secimKod, '/', plaka, '/', kod, ': oy ', oy, ' -> 0')
-  FROM #Kaldirilan ORDER BY secimKod, plaka, kod;
-
-DROP TABLE #Kaldirilan;", cn, tx)
-        { CommandTimeout = 120 };
+    /// <summary>
+    /// Uygulanan (bekletilmeyen) illerde sifirlanan kalemleri uyari olarak yazar.
+    /// </summary>
+    private async Task KaldirilanlariBildirAsync(SqlConnection cn, SqlTransaction tx,
+        BeslemeCevabi cevap, CancellationToken iptal)
+    {
+        await using SqlCommand komut = new(@"
+SELECT CONCAT(k.secimKod, '/', k.plaka, '/', k.kod, ': oy ', k.oy, ' -> 0')
+  FROM #Kaldirilan k
+ WHERE EXISTS (SELECT 1 FROM #Gelen g WHERE g.secimKod = k.secimKod AND g.plaka = k.plaka)
+ ORDER BY k.secimKod, k.plaka, k.kod;", cn, tx);
 
         List<string> silinen = new();
 

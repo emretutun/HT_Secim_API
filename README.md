@@ -200,6 +200,10 @@ eksiksizdir; pakette olmayan kalem sıfırlanır ve `SATIR KALDIRILDI
 MV_2023/35/TKP: oy 7386 -> 0` uyarısı yazılır. Toplam tutmuyorsa hiçbir şeye
 dokunulmaz. Yalnızca SQL kaynağında.
 
+Kaldırılan satır pakete "0 oy" olarak eklenir, yani 0 gönderilmiş bir satırla
+**aynı düşüş kontrollerinden** geçer: ajans büyük bir partinin satırını
+yanlışlıkla silerse o il bekletilir, yaygınsa paket reddedilir.
+
 **Nabız:** besleme her turun sonunda karantinadaki illeri ve güncellenemeyen
 seçimleri bildirir. Bu bilgi `/api/v1/surum` cevabındaki `besleme` alanında
 reji ve C ekranına gider; orada **BESLEME UYARISI** olarak görünür. API'nin
