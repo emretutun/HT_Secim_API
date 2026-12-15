@@ -123,6 +123,9 @@ public sealed class BeslemeDeposu
             cevap.IlSayisi = await Calistir(cn, tx, SQL_ILSONUC_MERGE, iptal);
             cevap.OySatiri = await Calistir(cn, tx, SQL_OY_MERGE, iptal);
 
+            if (DuzeltmeKabulEdilir(istek.Kaynak))
+                await KaldirilanSatirlariSifirlaAsync(cn, tx, cevap, iptal);
+
             string aciklama = $"besleme {istek.Kaynak} #{istek.Sira}";
 
             await using (SqlCommand bitir = new("dbo.sp_BeslemeBitir", cn, tx)
@@ -229,6 +232,7 @@ CREATE TABLE #Gelen
     acilanSandik INT          NOT NULL,
     secmenSayisi BIGINT       NOT NULL,
     gecersizOy   BIGINT       NOT NULL,
+    gecerliOy    BIGINT       NOT NULL,
     PRIMARY KEY (secimKod, plaka)
 );
 
@@ -252,6 +256,7 @@ CREATE TABLE #GelenOy
         iller.Columns.Add("acilanSandik", typeof(int));
         iller.Columns.Add("secmenSayisi", typeof(long));
         iller.Columns.Add("gecersizOy", typeof(long));
+        iller.Columns.Add("gecerliOy", typeof(long));
 
         DataTable oylar = new();
         oylar.Columns.Add("secimKod", typeof(string));
@@ -263,7 +268,7 @@ CREATE TABLE #GelenOy
         foreach (BeslemeIl il in secim.Iller)
         {
             iller.Rows.Add(secim.Kod, il.Plaka, il.ToplamSandik,
-                il.AcilanSandik, il.SecmenSayisi, il.GecersizOy);
+                il.AcilanSandik, il.SecmenSayisi, il.GecersizOy, il.GecerliOy);
 
             foreach (BeslemeOy oy in il.Oylar)
                 oylar.Rows.Add(secim.Kod, il.Plaka, oy.Kod, oy.Sayi);
@@ -602,9 +607,10 @@ USING #Gelen AS g
       VALUES (g.secimKod, g.plaka, g.toplamSandik, g.acilanSandik, g.secmenSayisi, g.gecersizOy, SYSDATETIME());";
 
     /* Tanimsiz kalemler yazilmiyor (uyari olarak bildirildi).
-       Gelmeyene DOKUNULMUYOR: ajans bir partiyi o turda gondermediyse
+       Gelmeyene burada DOKUNULMUYOR: ajans bir partiyi o turda gondermediyse
        kayitli degeri silmek yerine yerinde birakiyoruz - eksik gonderim
-       ekranda o partiyi sifirlamamali. */
+       ekranda o partiyi sifirlamamali. Gonderimin eksiksiz oldugu kanitlanan
+       illerde kaynakta kalmayan kalemi KaldirilanSatirlariSifirlaAsync sifirlar. */
     private const string SQL_OY_MERGE = @"
 MERGE dbo.Oy AS h
 USING (SELECT g.* FROM #GelenOy g
@@ -615,6 +621,71 @@ USING (SELECT g.* FROM #GelenOy g
  WHEN MATCHED THEN UPDATE SET h.oy = g.oy
  WHEN NOT MATCHED BY TARGET THEN
       INSERT (secimKod, plaka, kod, oy) VALUES (g.secimKod, g.plaka, g.kod, g.oy);";
+
+    /// <summary>
+    /// Kaynakta artik OLMAYAN kalemlerin kayitli oyunu sifirlar.
+    ///
+    /// Oy MERGE'u gelmeyen satira dokunmuyor (eksik gonderim ekranda partiyi
+    /// sifirlamasin diye). Ama ajans bir duzeltmede partinin satirini tamamen
+    /// kaldirirsa eski oyu bizde kalir; gecerli oy kayitli oylarin toplami
+    /// oldugu icin ilin ve Turkiye'nin oranlari kayar.
+    ///
+    /// Ikisini ayiran sey paketin kendi icinde: gelen oylarin toplami ilin
+    /// gecerli oyuna BIREBIR esitse o il icin gonderim eksiksizdir, pakette
+    /// olmayan kalem gercekten yoktur. Toplam tutmuyorsa (gumruk gibi bilinen
+    /// istisnalar, yarim gonderim) hicbir seye dokunulmaz, eski kural gecerli.
+    ///
+    /// Yalnizca SQL kaynaginda: orada okunan hep kaynagin o anki halidir.
+    /// </summary>
+    private async Task KaldirilanSatirlariSifirlaAsync(SqlConnection cn, SqlTransaction tx,
+        BeslemeCevabi cevap, CancellationToken iptal)
+    {
+        // Tabloda tetikleyici oldugu icin UPDATE ... OUTPUT kullanilamiyor:
+        // once sifirlanacak satirlar ayrilir, sonra guncellenir.
+        await using SqlCommand komut = new(@"
+SELECT h.secimKod, h.plaka, h.kod, h.oy
+  INTO #Kaldirilan
+  FROM dbo.Oy h
+  JOIN #Gelen g ON g.secimKod = h.secimKod AND g.plaka = h.plaka
+  JOIN (SELECT secimKod, plaka, SUM(oy) AS toplam
+          FROM #GelenOy GROUP BY secimKod, plaka) o
+    ON o.secimKod = g.secimKod AND o.plaka = g.plaka
+ WHERE g.gecerliOy > 0 AND o.toplam = g.gecerliOy
+   AND h.oy <> 0
+   AND NOT EXISTS (SELECT 1 FROM #GelenOy x
+                    WHERE x.secimKod = h.secimKod AND x.plaka = h.plaka AND x.kod = h.kod);
+
+UPDATE h
+   SET h.oy = 0
+  FROM dbo.Oy h
+  JOIN #Kaldirilan k ON k.secimKod = h.secimKod AND k.plaka = h.plaka AND k.kod = h.kod;
+
+SELECT CONCAT(secimKod, '/', plaka, '/', kod, ': oy ', oy, ' -> 0')
+  FROM #Kaldirilan ORDER BY secimKod, plaka, kod;
+
+DROP TABLE #Kaldirilan;", cn, tx)
+        { CommandTimeout = 120 };
+
+        List<string> silinen = new();
+
+        await using (SqlDataReader r = await komut.ExecuteReaderAsync(iptal))
+            while (await r.ReadAsync(iptal))
+                silinen.Add(r.GetString(0));
+
+        if (silinen.Count == 0) return;
+
+        foreach (string d in silinen.Take(10))
+        {
+            cevap.Uyarilar.Add("SATIR KALDIRILDI " + d);
+            log.LogWarning("SATIR KALDIRILDI (kaynakta artik yok, sifirlandi): {Satir}", d);
+        }
+
+        if (silinen.Count > 10)
+        {
+            cevap.Uyarilar.Add($"SATIR KALDIRILDI ... toplam {silinen.Count} satir");
+            log.LogWarning("SATIR KALDIRILDI: toplam {Adet} satir, ilk 10'u yazildi", silinen.Count);
+        }
+    }
 
     // ----------------------------------------------------------- yardim
 

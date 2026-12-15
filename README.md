@@ -191,6 +191,15 @@ UYARISI olarak görünür. Paketin tamamı yalnızca **yaygın** çöküşte red
 bekletilecek il sayısı sınırı aşıyorsa ya da küçük düşüşler toplamda eşiği
 geçiyorsa. Eşikler `appsettings.json`'da.
 
+**Kaynakta kaldırılan kalem sıfırlanır.** Gelmeyen parti satırına normalde
+dokunulmaz (eksik gönderim ekranda partiyi sıfırlamasın). Ama ajans bir
+düzeltmede satırı tamamen kaldırırsa eski oy bizde kalır ve geçerli oy kayıtlı
+oyların toplamı olduğu için oranlar kayardı. Ayrım paketin kendisinden yapılır:
+bir ilde gelen oyların toplamı o ilin geçerli oyuna **birebir eşitse** gönderim
+eksiksizdir; pakette olmayan kalem sıfırlanır ve `SATIR KALDIRILDI
+MV_2023/35/TKP: oy 7386 -> 0` uyarısı yazılır. Toplam tutmuyorsa hiçbir şeye
+dokunulmaz. Yalnızca SQL kaynağında.
+
 **Nabız:** besleme her turun sonunda karantinadaki illeri ve güncellenemeyen
 seçimleri bildirir. Bu bilgi `/api/v1/surum` cevabındaki `besleme` alanında
 reji ve C ekranına gider; orada **BESLEME UYARISI** olarak görünür. API'nin
@@ -200,7 +209,9 @@ yazılır: API yeniden başlasa da uyarı kaybolmaz. Seçim `sifirla` ile
 sıfırlanınca ya da il yönetim panelinden elle düzeltilince listeden çıkar.
 Uyarı, sorun `SorunGosterDakika` (varsayılan 2) dakikadan uzun sürerse çıkar.
 Bellekte tutulur; API yeniden başlarsa bir sonraki turda (≈20 sn) yeniden
-gelir, süre sayacı baştan başlar.
+gelir, süre sayacı baştan başlar. API açıldıktan sonra `BeslemeSessizDakika`
+boyunca **hiç nabız gelmezse** "BESLEME'den ... hiç nabız gelmedi" uyarısı
+çıkar; besleme kullanılmayan kurulumda `NabizBekle: false` ile kapatılır.
 
 ---
 
@@ -356,6 +367,7 @@ bu yedek 2022 ve öncesine yüklenmez.
 | `CokusYuzde` | `1` | Toplam açılan sandık / oy bu yüzdeden fazla düşerse red. Tek bir il bunu kendi başına aşıyorsa o il bekletilir |
 | `SifirlananIlBekletme` | `10` | Bir seçimde bekletilecek il (sıfıra inen ya da tek başına eşiği aşan) sayısı en fazla buysa iller bekletilir, paket reddedilmez (0: kapalı) |
 | `CokusSifirlananIl` | `1` | Bekletme sınırı aşıldıktan sonra: sıfıra inen il sayısı buna ulaşırsa red |
+| `NabizBekle` | `true` | API açıldıktan sonra hiç nabız gelmezse uyar. Besleme kullanılmıyorsa `false` |
 
 ### 3. Çalıştırma
 

@@ -26,6 +26,9 @@ public sealed class BeslemeNabzi
     private NabizIstegi? son;
     private DateTime sonZaman;
 
+    private readonly DateTime baslangic = DateTime.Now;
+    private readonly bool nabizBekle;
+
     /// <summary>
     /// API'nin kendisinin beklettigi iller (acilan sandigi sifira inen ya da
     /// buyuk dusus gosteren): (secim, plaka) -> sebep ve ilk goruldugu an.
@@ -52,6 +55,7 @@ public sealed class BeslemeNabzi
 
         gosterSaniye = (int)(60 * yapilandirma.GetValue("HtSecim:SorunGosterDakika", 2.0));
         sessizSaniye = (int)(60 * yapilandirma.GetValue("HtSecim:BeslemeSessizDakika", 2.0));
+        nabizBekle = yapilandirma.GetValue("HtSecim:NabizBekle", true);
 
         Yukle();
     }
@@ -173,9 +177,10 @@ public sealed class BeslemeNabzi
     }
 
     /// <summary>
-    /// Ekranda gosterilecek durum. Hic nabiz gelmediyse (besleme SQL
-    /// modunda degil ya da API yeni basladi) uyari yok: bilinmeyen bir
-    /// durum icin alarm calmak operatoru alistirir.
+    /// Ekranda gosterilecek durum. API yeni basladiysa ve henuz nabiz
+    /// gelmediyse BeslemeSessizDakika boyunca uyari yok; sonra "hic nabiz
+    /// gelmedi" uyarisi cikar. Besleme kullanilmayan kurulumda (elle veri,
+    /// XML) HtSecim:NabizBekle = false ile kapatilir.
     /// </summary>
     public BeslemeDurumu Durum(Func<int, string> ilAdi)
     {
@@ -192,6 +197,17 @@ public sealed class BeslemeNabzi
 
         if (n is null)
         {
+            // API acildi ama besleme hic ses vermedi. Kisa sure normal (besleme
+            // 20 sn'de bir bildirir); uzarsa besleme calismiyor demektir ve
+            // ekranlar "veri guncel" gostermeye devam ederdi.
+            int acik = (int)(DateTime.Now - baslangic).TotalSeconds;
+
+            if (nabizBekle && acik > Math.Max(sessizSaniye, 60))
+            {
+                d.Sessiz = true;
+                d.Uyarilar.Add($"BESLEME'den {Sure(acik)} hiç nabız gelmedi - çalışıyor mu?");
+            }
+
             BekletilenleriEkle(d, ilAdi);
             return d;
         }
