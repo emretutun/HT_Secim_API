@@ -32,7 +32,7 @@ ve milletvekili dağılımı **API'de hesaplanır**.
 | `IlSonucu.secmenSayisi`, `gecersizOy` — adet | `katilim%` = (geçerli + geçersiz) / seçmen |
 | — | `gecerliOy` = o ildeki oyların toplamı |
 | — | **TÜRKİYE satırı** = 81 il + yurt dışı + gümrük; 2018 sonrası MV'de yalnızca 81 il (veritabanında yok, üretilir) |
-| — | `vekil` = il bazında D'Hondt |
+| — | `vekil` = kaynağın yazdığı sayı; yoksa il bazında D'Hondt |
 
 Bunun sonucu: **"veri kendi içinde tutarsız" diye bir durum oluşamaz.** İl
 oranları her zaman tam 10000'e toplanır, ülke satırı her zaman illerin
@@ -88,10 +88,12 @@ değil, küçük partilerin ve bağımsızların toplamıdır; barajı geçse bi
 dağıtımına girmez. Girseydi gecenin ilk dakikalarında az sandıkla barajı aşıp
 gerçek partilerin sandalyesini yiyebilirdi.
 
-**Model sınırı:** her il tek seçim çevresi sayılır ve 2023 vekil kotaları
-kullanılır. Çok çevreli illerde (İstanbul, Ankara, İzmir…) resmi sonuçtan birkaç
-sandalye sapma olabilir. Örnek, 2018: AKP 297 / CHP 142 / HDP 69 / MHP 48 /
-İYİ 43 / SAADET 1 çıkar (resmi: 295 / 146 / 67 / 49 / 43 / 0).
+**Kendi hesabın sınırı:** yukarıdaki D'Hondt yalnızca kaynak o il için vekil
+yazmadığında kullanılır (aşağıda "Milletvekili sayıları kaynaktan gelir"). Bu
+hesapta her il tek seçim çevresi sayılır ve `Il.vekilKotasi` kullanılır; çok
+çevreli illerde (İstanbul, Ankara, İzmir, Bursa) resmi sonuçtan birkaç sandalye
+sapar. Örnek, 2018: AKP 297 / CHP 142 / HDP 69 / MHP 48 / İYİ 43 / SAADET 1
+çıkar (resmi: 295 / 146 / 67 / 49 / 43 / 0). Kaynağın rakamıyla bu sapma yoktur.
 
 **Yurtdışı (900) ve gümrük (901)** satırları TÜRKİYE toplamına **girer**; resmi
 ülke geneli sonuç bu sandıkları da içerir. Tek istisna 2018 ve sonrasındaki
