@@ -83,6 +83,11 @@ bir veritabanında API yine çalışır; o zaman bütün seçimler `null` döner
 
 Kural `BarajTipi = ITTIFAK` ve yıl < 2022 olan seçimlere uygulanır.
 
+**Toplu kalemler vekil almaz.** `Parti.toplu = 1` olan kalem (DİĞER) bir parti
+değil, küçük partilerin ve bağımsızların toplamıdır; barajı geçse bile vekil
+dağıtımına girmez. Girseydi gecenin ilk dakikalarında az sandıkla barajı aşıp
+gerçek partilerin sandalyesini yiyebilirdi.
+
 **Model sınırı:** her il tek seçim çevresi sayılır ve 2023 vekil kotaları
 kullanılır. Çok çevreli illerde (İstanbul, Ankara, İzmir…) resmi sonuçtan birkaç
 sandalye sapma olabilir. Örnek, 2018: AKP 297 / CHP 142 / HDP 69 / MHP 48 /
@@ -171,13 +176,19 @@ bir istemci hatası değil, normal bir iş sonucu.
 **Geri gitme koruması** kaynağa göre değişir. XML gibi dosya kaynaklarında
 açılan sandık ya da oy azalırsa dosyanın tamamı reddedilir (geç gelen eski
 dosya, ajans sıfırlanması). SQL kaynağında azalma ajansın **düzeltmesi**
-demektir: uyarıyla kabul edilir. Yalnızca toplu çöküş (bir ilin sıfırlanması,
-toplamda büyük düşüş) reddedilir. Eşikler `appsettings.json`'da.
+demektir: uyarıyla kabul edilir. Açılan sandığı **sıfıra inen il bekletilir**:
+o il yazılmaz, son sağlam haliyle kalır, diğer iller uygulanır; il yeniden
+sandık bildirince kendiliğinden güncellenir. Uzun sürerse BESLEME UYARISI
+olarak görünür. Yalnızca toplu çöküş (çok sayıda ilin sıfırlanması, toplamda
+büyük düşüş) paketin tamamını reddettirir. Eşikler `appsettings.json`'da.
 
 **Nabız:** besleme her turun sonunda karantinadaki illeri ve güncellenemeyen
 seçimleri bildirir. Bu bilgi `/api/v1/surum` cevabındaki `besleme` alanında
-reji ve C ekranına gider; orada **BESLEME UYARISI** olarak görünür. Bellekte
-tutulur; API yeniden başlarsa bir sonraki turda (≈20 sn) yeniden gelir.
+reji ve C ekranına gider; orada **BESLEME UYARISI** olarak görünür. API'nin
+kendi beklettiği iller (sandığı sıfıra inenler) de aynı listeye eklenir.
+Uyarı, sorun `SorunGosterDakika` (varsayılan 2) dakikadan uzun sürerse çıkar.
+Bellekte tutulur; API yeniden başlarsa bir sonraki turda (≈20 sn) yeniden
+gelir, süre sayacı baştan başlar.
 
 ---
 
@@ -331,7 +342,8 @@ bu yedek 2022 ve öncesine yüklenmez.
 |---|---|---|
 | `DuzeltmeKabulKaynaklari` | `SQL` | Azalmanın düzeltme sayıldığı kaynaklar |
 | `CokusYuzde` | `1` | Toplam açılan sandık / oy bu yüzdeden fazla düşerse red |
-| `CokusSifirlananIl` | `1` | Açılan sandığı sıfıra inen il sayısı buna ulaşırsa red |
+| `SifirlananIlBekletme` | `10` | Bir seçimde sıfıra inen il sayısı en fazla buysa iller bekletilir, paket reddedilmez (0: kapalı) |
+| `CokusSifirlananIl` | `1` | Bekletme sınırı aşıldıktan sonra: sıfıra inen il sayısı buna ulaşırsa red |
 
 ### 3. Çalıştırma
 

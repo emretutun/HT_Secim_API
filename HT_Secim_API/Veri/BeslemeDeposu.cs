@@ -40,9 +40,21 @@ public sealed class BeslemeDeposu
     /// <summary> Acilan sandigi sifira inen il sayisi buna ulasirsa cokus. </summary>
     private readonly int cokusSifirlananIl;
 
-    public BeslemeDeposu(IConfiguration yapilandirma, ILogger<BeslemeDeposu> log)
+    /// <summary>
+    /// Bir secimde acilan sandigi sifira inen il sayisi en fazla bu kadarsa
+    /// paket reddedilmez: o iller bu tur BEKLETILIR (yazilmaz, son saglam
+    /// haliyle kalir), geri kalan iller uygulanir. Tek il butun secimi
+    /// durdurmasin diye. Daha fazlasi il sorunu degil cokustur: red.
+    /// 0 yazilirsa kapali (eski davranis: tek il paketi reddettirir).
+    /// </summary>
+    private readonly int sifirlananIlBekletme;
+
+    private readonly BeslemeNabzi nabiz;
+
+    public BeslemeDeposu(IConfiguration yapilandirma, ILogger<BeslemeDeposu> log, BeslemeNabzi nabiz)
     {
         this.log = log;
+        this.nabiz = nabiz;
 
         baglanti = yapilandirma.GetConnectionString("HtSecim")
                    ?? throw new InvalidOperationException(
@@ -53,10 +65,12 @@ public sealed class BeslemeDeposu
 
         cokusYuzde        = yapilandirma.GetValue("HtSecim:CokusYuzde", 1.0);
         cokusSifirlananIl = yapilandirma.GetValue("HtSecim:CokusSifirlananIl", 1);
+        sifirlananIlBekletme = yapilandirma.GetValue("HtSecim:SifirlananIlBekletme", 10);
 
         log.LogInformation(
-            "Geri gitme: duzeltme kabul edilen kaynaklar [{Kaynaklar}], cokus esigi %{Yuzde} / {Il} il",
-            string.Join(", ", duzeltmeKaynaklari), cokusYuzde, cokusSifirlananIl);
+            "Geri gitme: duzeltme kabul edilen kaynaklar [{Kaynaklar}], cokus esigi %{Yuzde} / {Il} il, " +
+            "sifirlanan il bekletme siniri {Bekletme}",
+            string.Join(", ", duzeltmeKaynaklari), cokusYuzde, cokusSifirlananIl, sifirlananIlBekletme);
     }
 
     private bool DuzeltmeKabulEdilir(string kaynak) =>
@@ -284,9 +298,9 @@ CREATE TABLE #GelenOy
     ///   buyuk ihtimalle gec gelen eski dosya.
     ///
     ///   SQL kaynagi: dusus ajansin duzeltmesi, kabul edilip UYARI olarak
-    ///   bildiriliyor. Yalnizca toplu cokus reddediliyor: acilan sandigi
-    ///   sifira inen il ya da secim toplaminda buyuk dusus. Ikisi de
-    ///   duzeltme degil, ajansin sifirlanmasi ya da bozuk okuma isareti.
+    ///   bildiriliyor. Acilan sandigi sifira inen il BEKLETILIYOR (o il
+    ///   yazilmaz, digerleri uygulanir). Yalnizca toplu cokus reddediliyor:
+    ///   cok sayida ilin sifirlanmasi ya da secim toplaminda buyuk dusus.
     ///
     /// Bilinmeyen secim / il / kalem kodu reddettirmiyor, uyari uretiyor:
     /// ajans yeni bir parti eklediginde butun gece durmamali.
@@ -296,6 +310,8 @@ CREATE TABLE #GelenOy
     {
         if (DuzeltmeKabulEdilir(istek.Kaynak))
         {
+            await SifirlananIlleriBekletAsync(cn, tx, istek, cevap, iptal);
+
             string? cokus = await CokusVarMiAsync(cn, tx, iptal);
             if (cokus is not null) return cokus;
 
@@ -344,6 +360,84 @@ SELECT TOP 1 CONCAT('tanimsiz plaka: ', g.plaka)
         await UyarilariTopla(cn, tx, cevap, iptal);
 
         return null;
+    }
+
+    /// <summary>
+    /// Acilan sandigi sifira inen illeri paketten ayirir.
+    ///
+    /// Sifira inis duzeltme sayilmaz (ajans ili sifirlamis ya da okuma
+    /// bozuk), ama tek il yuzunden butun secimi reddetmek ekrani o il
+    /// duzelene kadar dondururdu. Bunun yerine il bu tur yazilmaz: son
+    /// saglam haliyle kalir, kaynakta yeniden sandik bildirince kendiliginden
+    /// guncellenir. Bir secimde sinirdan fazla il sifirlandiysa dokunulmaz;
+    /// onu asagidaki cokus kontrolu reddeder.
+    ///
+    /// Bekletilen iller nabza da bildirilir: uzun surerse reji ve C ekraninda
+    /// BESLEME UYARISI olarak gorunur.
+    /// </summary>
+    private async Task SifirlananIlleriBekletAsync(SqlConnection cn, SqlTransaction tx,
+        BeslemeIstegi istek, BeslemeCevabi cevap, CancellationToken iptal)
+    {
+        var sifirlanan = new Dictionary<string, List<(int Plaka, int Onceki)>>(StringComparer.OrdinalIgnoreCase);
+
+        if (sifirlananIlBekletme > 0)
+        {
+            await using SqlCommand oku = new(@"
+SELECT g.secimKod, g.plaka, c.acilanSandik
+  FROM #Gelen g
+  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
+ WHERE c.acilanSandik > 0 AND g.acilanSandik = 0
+ ORDER BY g.secimKod, g.plaka;", cn, tx);
+
+            await using SqlDataReader r = await oku.ExecuteReaderAsync(iptal);
+
+            while (await r.ReadAsync(iptal))
+            {
+                string secim = r.GetString(0);
+
+                if (!sifirlanan.TryGetValue(secim, out List<(int, int)>? l)) sifirlanan[secim] = l = new();
+                l.Add((r.GetInt32(1), r.GetInt32(2)));
+            }
+        }
+
+        foreach (BeslemeSecim secim in istek.Secimler)
+        {
+            sifirlanan.TryGetValue(secim.Kod, out List<(int Plaka, int Onceki)>? iller);
+
+            // Sinirin ustu: il sorunu degil cokus. Satirlar yerinde kalir, red gelir.
+            if (iller is null || iller.Count > sifirlananIlBekletme)
+            {
+                nabiz.ApiBekletilenler(secim.Kod, Array.Empty<(int, string)>());
+                continue;
+            }
+
+            await using (SqlCommand sil = new(@"
+DELETE o
+  FROM #GelenOy o
+  JOIN #Gelen g ON g.secimKod = o.secimKod AND g.plaka = o.plaka
+  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
+ WHERE g.secimKod = @secim AND c.acilanSandik > 0 AND g.acilanSandik = 0;
+
+DELETE g
+  FROM #Gelen g
+  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
+ WHERE g.secimKod = @secim AND c.acilanSandik > 0 AND g.acilanSandik = 0;", cn, tx))
+            {
+                sil.Parameters.AddWithValue("@secim", secim.Kod);
+                await sil.ExecuteNonQueryAsync(iptal);
+            }
+
+            foreach ((int plaka, int onceki) in iller)
+            {
+                string d = $"{secim.Kod}/{plaka}: acilan sandik {onceki} -> 0";
+
+                cevap.Uyarilar.Add("IL BEKLETILDI " + d);
+                log.LogWarning("IL BEKLETILDI (sandik sifira indi, yazilmadi): {Il}", d);
+            }
+
+            nabiz.ApiBekletilenler(secim.Kod,
+                iller.Select(i => (i.Plaka, $"açılan sandık {i.Onceki} -> 0, il bekletiliyor")).ToList());
+        }
     }
 
     /// <summary>

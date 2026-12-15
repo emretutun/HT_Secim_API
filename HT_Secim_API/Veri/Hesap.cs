@@ -40,7 +40,8 @@ public static class Hesap
     /// </summary>
     public static void Tamamla(Secim secim,
                                IReadOnlyDictionary<int, int> vekilKotasi,
-                               IReadOnlyDictionary<string, string> partininIttifaki)
+                               IReadOnlyDictionary<string, string> partininIttifaki,
+                               IReadOnlySet<string>? topluKalemler = null)
     {
         foreach (IlSonucu satir in secim.Sonuclar)
         {
@@ -56,7 +57,7 @@ public static class Hesap
         IlSonucu ulke = UlkeSatiri(secim);
         secim.Sonuclar.Insert(0, ulke);
 
-        if (secim.Tip == "MV") VekilleriDagit(secim, ulke, vekilKotasi, partininIttifaki);
+        if (secim.Tip == "MV") VekilleriDagit(secim, ulke, vekilKotasi, partininIttifaki, topluKalemler);
     }
 
     /// <summary>
@@ -160,9 +161,16 @@ public static class Hesap
     /// </summary>
     private static void VekilleriDagit(Secim secim, IlSonucu ulke,
                                        IReadOnlyDictionary<int, int> vekilKotasi,
-                                       IReadOnlyDictionary<string, string> partininIttifaki)
+                                       IReadOnlyDictionary<string, string> partininIttifaki,
+                                       IReadOnlySet<string>? topluKalemler)
     {
         HashSet<string> girenler = BarajiGecenler(ulke, secim, partininIttifaki);
+
+        // Toplu kalemler ("DIGER") parti degil, kucuk partilerin ve
+        // bagimsizlarin toplami: tek liste gibi yarisip vekil alamaz. Gecenin
+        // basinda az sandikla baraji gecerse gercek partilerin sandalyesini
+        // yerdi.
+        if (topluKalemler is not null) girenler.ExceptWith(topluKalemler);
 
         bool ittifakOnce = IttifakOnceDagitilir(secim);
 

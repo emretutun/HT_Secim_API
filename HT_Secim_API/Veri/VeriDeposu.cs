@@ -390,9 +390,14 @@ public sealed class VeriDeposu
         await r.CloseAsync();
         await tx.CommitAsync(iptal);
 
+        // Toplu kalemler ("DIGER") vekil dagitimina girmez.
+        var topluKalemler = new HashSet<string>(
+            veri.Partiler.Where(p => p.Toplu && p.Kod is not null).Select(p => p.Kod!),
+            StringComparer.Ordinal);
+
         // Turetilmis degerler: oran, gecerli oy, TURKIYE satiri, vekil.
         foreach (Model.Secim s in veri.Secimler)
-            Hesap.Tamamla(s, kotalar, s.IttifakUyeleri ?? ittifakHaritasi);
+            Hesap.Tamamla(s, kotalar, s.IttifakUyeleri ?? ittifakHaritasi, topluKalemler);
 
         return veri;
     }

@@ -24,6 +24,13 @@ public sealed class BeslemeNabzi
     private NabizIstegi? son;
     private DateTime sonZaman;
 
+    /// <summary>
+    /// API'nin kendisinin beklettigi iller (acilan sandigi sifira inen):
+    /// (secim, plaka) -> sebep ve ilk goruldugu an. Besleme bunlari bilmez,
+    /// o yuzden nabizla gelmez; BeslemeDeposu her pakette bildirir.
+    /// </summary>
+    private readonly Dictionary<(string Secim, int Plaka), (string Sebep, DateTime Ilk)> bekletilen = new();
+
     public BeslemeNabzi(IConfiguration yapilandirma)
     {
         gosterSaniye = (int)(60 * yapilandirma.GetValue("HtSecim:SorunGosterDakika", 2.0));
@@ -37,6 +44,49 @@ public sealed class BeslemeNabzi
             son = istek;
             sonZaman = DateTime.Now;
         }
+    }
+
+    /// <summary>
+    /// Bir secimde API'nin su an beklettigi iller. Liste o secimin tamami:
+    /// listede olmayan il serbest kalmis demektir. Ilk gorulme ani korunur.
+    /// </summary>
+    public void ApiBekletilenler(string secimKod, IReadOnlyCollection<(int Plaka, string Sebep)> iller)
+    {
+        lock (kilit)
+        {
+            var kalan = new HashSet<int>(iller.Select(i => i.Plaka));
+
+            foreach (var anahtar in bekletilen.Keys
+                         .Where(k => k.Secim == secimKod && !kalan.Contains(k.Plaka)).ToList())
+                bekletilen.Remove(anahtar);
+
+            foreach ((int plaka, string sebep) in iller)
+            {
+                DateTime ilk = bekletilen.TryGetValue((secimKod, plaka), out var onceki) ? onceki.Ilk : DateTime.Now;
+                bekletilen[(secimKod, plaka)] = (sebep, ilk);
+            }
+        }
+    }
+
+    private void BekletilenleriEkle(BeslemeDurumu d, Func<int, string> ilAdi)
+    {
+        List<((string Secim, int Plaka) Anahtar, (string Sebep, DateTime Ilk) Deger)> uzun;
+
+        lock (kilit)
+        {
+            uzun = bekletilen
+                .Where(k => (DateTime.Now - k.Value.Ilk).TotalSeconds >= gosterSaniye)
+                .OrderBy(k => k.Key.Secim, StringComparer.Ordinal).ThenBy(k => k.Key.Plaka)
+                .Select(k => (k.Key, k.Value))
+                .ToList();
+        }
+
+        foreach (var k in uzun.Take(5))
+            d.Uyarilar.Add($"{k.Anahtar.Secim} / {ilAdi(k.Anahtar.Plaka)}: " +
+                           $"{Sure((int)(DateTime.Now - k.Deger.Ilk).TotalSeconds)} güncellenmiyor - {k.Deger.Sebep}");
+
+        if (uzun.Count > 5)
+            d.Uyarilar.Add($"{uzun.Count - 5} il daha bekletiliyor (sandık sıfıra indi)");
     }
 
     /// <summary>
@@ -56,7 +106,12 @@ public sealed class BeslemeNabzi
         }
 
         BeslemeDurumu d = new();
-        if (n is null) return d;
+
+        if (n is null)
+        {
+            BekletilenleriEkle(d, ilAdi);
+            return d;
+        }
 
         int gecen = (int)(DateTime.Now - zaman).TotalSeconds;
         d.SonNabizSaniye = gecen;
@@ -81,6 +136,8 @@ public sealed class BeslemeNabzi
             if (uzun.Count > 5)
                 d.Uyarilar.Add($"{s.Kod}: {uzun.Count - 5} il daha güncellenmiyor");
         }
+
+        BekletilenleriEkle(d, ilAdi);
 
         return d;
     }
