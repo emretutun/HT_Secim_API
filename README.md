@@ -31,7 +31,7 @@ ve milletvekili dağılımı **API'de hesaplanır**.
 | `IlSonucu.toplamSandik`, `acilanSandik` — adet | `acilanSandik%` = açılan / toplam |
 | `IlSonucu.secmenSayisi`, `gecersizOy` — adet | `katilim%` = (geçerli + geçersiz) / seçmen |
 | — | `gecerliOy` = o ildeki oyların toplamı |
-| — | **TÜRKİYE satırı** = 81 ilin toplamı (veritabanında yok, üretilir) |
+| — | **TÜRKİYE satırı** = 81 il + yurt dışı + gümrük; 2018 sonrası MV'de yalnızca 81 il (veritabanında yok, üretilir) |
 | — | `vekil` = il bazında D'Hondt |
 
 Bunun sonucu: **"veri kendi içinde tutarsız" diye bir durum oluşamaz.** İl
@@ -93,8 +93,23 @@ kullanılır. Çok çevreli illerde (İstanbul, Ankara, İzmir…) resmi sonuçt
 sandalye sapma olabilir. Örnek, 2018: AKP 297 / CHP 142 / HDP 69 / MHP 48 /
 İYİ 43 / SAADET 1 çıkar (resmi: 295 / 146 / 67 / 49 / 43 / 0).
 
-**Yurtdışı (900) ve gümrük (901)** satırları veride tutulur ve servis edilir,
-ama TÜRKİYE toplamının hesabına katılmaz.
+**Yurtdışı (900) ve gümrük (901)** satırları TÜRKİYE toplamına **girer**; resmi
+ülke geneli sonuç bu sandıkları da içerir. Tek istisna 2018 ve sonrasındaki
+milletvekili seçimleri: o seçimlerde yurt dışı oyları seçim çevrelerine
+dağıtıldığı için kaynağın il satırları bu oyları zaten içerir, 900 / 901 de
+eklenirse iki kez sayılır. Kaynak verisiyle doğrulandı:
+
+| Seçim | Türkiye toplamı | Sonuç | Resmi |
+|---|---|---|---|
+| CB 2023 | 81 il + yurt dışı + gümrük | Erdoğan 49,52 · Kılıçdaroğlu 44,88 | aynı |
+| CB 2018 | 81 il + yurt dışı + gümrük | Erdoğan 52,59 · İnce 30,64 | aynı |
+| REF 2017 | 81 il + yurt dışı + gümrük | Evet 51,41 | aynı |
+| MV 2015 | 81 il + yurt dışı + gümrük | AKP 49,49 · CHP 25,31 | aynı (±0,01) |
+| MV 2023 | yalnızca 81 il | AKP 35,63 · CHP 25,35 | aynı (±0,02) |
+| MV 2018 | yalnızca 81 il | AKP 42,56 · CHP 22,64 | aynı (±0,01) |
+
+Kural `Hesap.UlkeToplaminaGirer` içinde; milletvekili dağıtımı her durumda
+yalnızca 81 ilde yapılır.
 
 ---
 

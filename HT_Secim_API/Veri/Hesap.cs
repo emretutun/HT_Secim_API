@@ -9,7 +9,7 @@ namespace HT_Secim_API.Veri;
 /// TURKIYE satiri ve milletvekili dagilimi burada hesaplaniyor. Boylece
 /// "veri kendi icinde tutarsiz" diye bir durum olusamiyor:
 ///   - il oranlari her zaman tam 10000'e toplanir
-///   - TURKIYE satiri her zaman illerin toplamidir
+///   - TURKIYE satiri her zaman satirlarin toplamidir (bkz. UlkeToplaminaGirer)
 ///   - il vekilleri her zaman ilin kotasini tutar
 /// </summary>
 public static class Hesap
@@ -20,11 +20,39 @@ public static class Hesap
     /// <summary> TURKIYE satirinin plakasi. </summary>
     public const int TURKIYE = 0;
 
+    public const int YURTDISI = 900;
+    public const int GUMRUK   = 901;
+
+    /// <summary> 81 ilden biri mi (yurt disi ve gumruk il degil). </summary>
+    public static bool IlMi(int plaka) => plaka >= 1 && plaka <= 81;
+
     /// <summary>
-    /// Yurtdisi (900) ve gumruk (901) satirlari ekranda gosteriliyor ama
-    /// TURKIYE toplamina katilmiyor - veri seti bastan boyle kuruldu.
+    /// TURKIYE satirina hangi satirlar girer.
+    ///
+    /// Resmi ulke geneli sonuc yurt disi (900) ve gumruk (901) sandiklarini
+    /// da icerir. Onceden yalnizca 81 il toplaniyordu ve CB / referandum
+    /// oranlari resmi sonuctan sasiyordu (2023 CB: Erdogan %49,24 cikiyordu,
+    /// resmi %49,52).
+    ///
+    /// ISTISNA - 2018'den sonraki milletvekili secimleri: 7102 sayili kanunla
+    /// yurt disi oylari secim cevrelerine DAGITILIYOR, yani kaynagin il
+    /// satirlari bu oylari zaten iceriyor. 900 / 901 de eklenirse iki kez
+    /// sayilir (2023 MV: 81 il toplami resmi sonucu tutuyor, AKP %35,63;
+    /// eklenince %35,91). O secimlerde yalnizca 81 il toplanir.
+    ///
+    /// Kaynak verisiyle dogrulandi: CB 2018 / 2023, REF 2017 ve MV 2015
+    /// yurt disi DAHIL, MV 2018 / 2023 yurt disi HARIC toplaninca resmi
+    /// sonuclari veriyor.
+    ///
+    /// Milletvekili DAGITIMI her durumda yalnizca 81 ilde yapilir (IlMi).
     /// </summary>
-    public static bool UlkeToplaminaGirer(int plaka) => plaka >= 1 && plaka <= 81;
+    public static bool UlkeToplaminaGirer(Secim secim, int plaka)
+    {
+        if (IlMi(plaka)) return true;
+        if (plaka != YURTDISI && plaka != GUMRUK) return false;
+
+        return !(secim.Tip == "MV" && secim.Yil >= 2018);
+    }
 
     /// <summary> Yuzde x100 olarak oran. Bolen sifirsa 0. </summary>
     public static int Yuzde(long pay, long payda)
@@ -103,7 +131,7 @@ public static class Hesap
     }
 
     /// <summary>
-    /// TURKIYE satiri: 81 ilin oy toplami. Acilan sandik ve katilim oranlari
+    /// TURKIYE satiri: UlkeToplaminaGirer'in saydigi satirlarin toplami. Acilan sandik ve katilim oranlari
     /// ise oy agirlikli ortalama - kucuk bir ilin %100'u ile Istanbul'un
     /// %60'i esit agirlikta olmamali.
     /// </summary>
@@ -115,7 +143,7 @@ public static class Hesap
 
         foreach (IlSonucu satir in secim.Sonuclar)
         {
-            if (!UlkeToplaminaGirer(satir.Plaka)) continue;
+            if (!UlkeToplaminaGirer(secim, satir.Plaka)) continue;
 
             // Ulke satirinin sandik ve katilim oranlari da adetten hesaplaniyor,
             // illerin yuzdelerinin ortalamasi alinmiyor: kucuk bir ilin %100'u
@@ -180,7 +208,7 @@ public static class Hesap
 
         foreach (IlSonucu satir in secim.Sonuclar)
         {
-            if (!UlkeToplaminaGirer(satir.Plaka)) continue;
+            if (!IlMi(satir.Plaka)) continue;
             if (!vekilKotasi.TryGetValue(satir.Plaka, out int kota) || kota <= 0) continue;
 
             // Kaynagin (ajansin) yazdigi vekil sayilari ilin kotasini TAM

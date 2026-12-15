@@ -9,15 +9,16 @@
 
       oran        = oy / gecerliOy x 10000        (yuzde x100)
       gecerliOy   = o ildeki oylarin toplami
-      TURKIYE     = 81 ilin toplami (plaka 0 satiri veride YOK, uretilir)
+      TURKIYE     = satirlarin toplami (plaka 0 satiri veride YOK, uretilir)
       vekil       = il bazinda D'Hondt (il kotasi + secimin baraj kurali)
 
    Boylece "veri kendi icinde tutarsiz" diye bir durum olusamaz: oranlar
    her zaman 10000'e toplanir, ulke satiri her zaman illerin toplamidir.
 
-   Yurtdisi (900) ve Gumruk (901) satirlari veride tutulur ve ekranda
-   gosterilir, ama TURKIYE satirinin hesabina KATILMAZ - bugunku veri
-   seti de boyle kurulmustu.
+   Yurtdisi (900) ve Gumruk (901) satirlari TURKIYE satirina GIRER (resmi
+   ulke geneli sonuc boyle). Istisna: 2018 ve sonrasi MV secimleri - yurt
+   disi oylari illere dagitildigi icin il satirlari onlari zaten icerir.
+   Kural API'de: Hesap.UlkeToplaminaGirer.
    ===================================================================== */
 
 IF DB_ID('HT_SECIM') IS NULL

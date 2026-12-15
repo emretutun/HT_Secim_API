@@ -265,7 +265,7 @@ public sealed class SonuclarController : ControllerBase
         if (adet > 81) adet = 81;
 
         return KalemTablosu(v!, s!, kod)
-            .Where(k => Hesap.UlkeToplaminaGirer(k.Plaka))
+            .Where(k => Hesap.IlMi(k.Plaka))
             .OrderByDescending(k => k.Oran)
             .ThenBy(k => k.Plaka)
             .Take(adet)
