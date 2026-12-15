@@ -176,13 +176,29 @@ public static class Hesap
 
         var ulkeVekil = new Dictionary<string, int>(StringComparer.Ordinal);
 
+        int kaynaktan = 0, hesapla = 0;
+
         foreach (IlSonucu satir in secim.Sonuclar)
         {
             if (!UlkeToplaminaGirer(satir.Plaka)) continue;
             if (!vekilKotasi.TryGetValue(satir.Plaka, out int kota) || kota <= 0) continue;
 
-            if (ittifakOnce) DHondtIttifakOnce(satir, kota, girenler, partininIttifaki);
-            else DHondt(satir, kota, girenler);
+            // Kaynagin (ajansin) yazdigi vekil sayilari ilin kotasini TAM
+            // tutuyorsa onlar kullanilir: resmi dagitim secim bolgesi bazinda
+            // ve yurt disi oylariyla yapiliyor, il toplamindan hesaplamak
+            // birkac sandalye sasiyor. Tutmuyorsa (kaynak vermedi, yarim
+            // yazdi, il elle duzeltildi) o ilde kendi hesabimiza donulur.
+            if (satir.Oylar.Sum(o => o.KaynakVekil ?? 0) == kota)
+            {
+                foreach (Oy o in satir.Oylar) o.Vekil = o.KaynakVekil ?? 0;
+                kaynaktan++;
+            }
+            else
+            {
+                if (ittifakOnce) DHondtIttifakOnce(satir, kota, girenler, partininIttifaki);
+                else DHondt(satir, kota, girenler);
+                hesapla++;
+            }
 
             foreach (Oy o in satir.Oylar)
             {
@@ -193,6 +209,10 @@ public static class Hesap
 
         foreach (Oy o in ulke.Oylar)
             o.Vekil = ulkeVekil.TryGetValue(o.Kod, out int v) ? v : 0;
+
+        secim.VekilKaynagi = hesapla == 0 && kaynaktan > 0 ? "KAYNAK"
+                           : kaynaktan == 0 ? "HESAP"
+                           : "KARISIK";
     }
 
     private static HashSet<string> BarajiGecenler(IlSonucu ulke, Secim secim,

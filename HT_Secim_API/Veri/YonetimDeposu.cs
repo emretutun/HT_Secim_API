@@ -194,6 +194,20 @@ UPDATE dbo.IlSonucu
                     "oy:" + o.Kod, vardi ? eski : (long?)null, o.Oy, kayit.Aciklama, iptal);
             }
 
+            // Oylar elle degisti: kaynagin bu il icin yazdigi vekil sayilari artik
+            // bu oylara ait degil. Silinir, il kendi hesabimiza doner; bir
+            // sonraki besleme paketi kaynagin rakamini geri yazar.
+            if (degisen > 0)
+            {
+                await using var vekil = new SqlCommand(@"
+IF OBJECT_ID('dbo.KaynakVekil') IS NOT NULL
+    DELETE FROM dbo.KaynakVekil WHERE secimKod = @s AND plaka = @p;", cn, tx);
+
+                vekil.Parameters.AddWithValue("@s", secimKod);
+                vekil.Parameters.AddWithValue("@p", plaka);
+                await vekil.ExecuteNonQueryAsync(iptal);
+            }
+
             await tx.CommitAsync(iptal);
 
             // Il elle duzeltildi: API onu bekletiyorduysa uyarisi kalksin. Kaynak

@@ -374,6 +374,19 @@ public sealed class VeriDeposu
             satir.Oylar.Add(new Oy { Kod = r.GetString(2), OySayisi = r.GetInt64(3) });
         }
 
+        // 10b) Kaynagin yazdigi milletvekili sayilari (tablo yoksa bos gelir).
+        await r.NextResultAsync(iptal);
+        while (await r.ReadAsync(iptal))
+        {
+            if (!satirlar.TryGetValue(r.GetString(0), out Dictionary<int, IlSonucu>? iller)) continue;
+            if (!iller.TryGetValue(r.GetInt32(1), out IlSonucu? satir)) continue;
+
+            string kod = r.GetString(2);
+            Oy? oy = satir.Oylar.FirstOrDefault(o => o.Kod == kod);
+
+            if (oy is not null) oy.KaynakVekil = r.GetInt32(3);
+        }
+
         // 11) Secim bazinda ittifak uyeligi. Kaynak satiri olan secimde uyelik
         // buradan (bos olabilir: o secimde ittifak yok); olmayanda null kalir
         // ve genel uyelik (Parti.ittifakKod) kullanilir.
@@ -434,6 +447,11 @@ SELECT secimKod, plaka, toplamSandik, acilanSandik, secmenSayisi, gecersizOy, gu
   FROM dbo.IlSonucu ORDER BY secimKod, plaka;
 
 SELECT secimKod, plaka, kod, oy FROM dbo.Oy ORDER BY secimKod, plaka, oy DESC, kod;
+
+IF OBJECT_ID('dbo.KaynakVekil') IS NOT NULL
+    SELECT secimKod, plaka, kod, vekil FROM dbo.KaynakVekil;
+ELSE
+    SELECT CAST(NULL AS NVARCHAR(32)), 0, CAST(NULL AS NVARCHAR(32)), 0 WHERE 1 = 0;
 
 IF OBJECT_ID('dbo.SecimIttifakKaynak') IS NOT NULL AND OBJECT_ID('dbo.SecimIttifak') IS NOT NULL
     SELECT k.secimKod, s.partiKod, s.ittifakKod

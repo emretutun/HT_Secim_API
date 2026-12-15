@@ -122,6 +122,7 @@ public sealed class BeslemeDeposu
 
             cevap.IlSayisi = await Calistir(cn, tx, SQL_ILSONUC_MERGE, iptal);
             cevap.OySatiri = await Calistir(cn, tx, SQL_OY_MERGE, iptal);
+            await Calistir(cn, tx, SQL_VEKIL, iptal);
 
             if (DuzeltmeKabulEdilir(istek.Kaynak))
                 await KaldirilanlariBildirAsync(cn, tx, cevap, iptal);
@@ -242,6 +243,7 @@ CREATE TABLE #GelenOy
     plaka    INT          NOT NULL,
     kod      NVARCHAR(32) NOT NULL,
     oy       BIGINT       NOT NULL,
+    vekil    INT          NULL,
     PRIMARY KEY (secimKod, plaka, kod)
 );
 
@@ -272,6 +274,7 @@ CREATE TABLE #Kaldirilan
         oylar.Columns.Add("plaka", typeof(int));
         oylar.Columns.Add("kod", typeof(string));
         oylar.Columns.Add("oy", typeof(long));
+        oylar.Columns.Add("vekil", typeof(int));
 
         foreach (BeslemeSecim secim in istek.Secimler)
         foreach (BeslemeIl il in secim.Iller)
@@ -280,7 +283,7 @@ CREATE TABLE #Kaldirilan
                 il.AcilanSandik, il.SecmenSayisi, il.GecersizOy, il.GecerliOy);
 
             foreach (BeslemeOy oy in il.Oylar)
-                oylar.Rows.Add(secim.Kod, il.Plaka, oy.Kod, oy.Sayi);
+                oylar.Rows.Add(secim.Kod, il.Plaka, oy.Kod, oy.Sayi, (object?)oy.Vekil ?? DBNull.Value);
         }
 
         await KopyalaAsync(cn, tx, iller, "#Gelen", iptal);
@@ -638,6 +641,25 @@ USING (SELECT g.* FROM #GelenOy g
  WHEN NOT MATCHED BY TARGET THEN
       INSERT (secimKod, plaka, kod, oy) VALUES (g.secimKod, g.plaka, g.kod, g.oy);";
 
+    /* Kaynagin yazdigi milletvekili sayilari. Uygulanan (bekletilmeyen) her
+       ilin eski satirlari silinip paketteki yazilir: paket vekil tasimiyorsa
+       (XML kaynagi) il bos kalir ve API kendi hesabina doner - eski oylara
+       ait vekil sayisi yeni oylarla yan yana durmaz.
+       Tablo sql/07_kaynak_vekil.sql ile gelir; yoksa hicbir sey yapilmaz. */
+    private const string SQL_VEKIL = @"
+IF OBJECT_ID('dbo.KaynakVekil') IS NOT NULL
+BEGIN
+    DELETE k
+      FROM dbo.KaynakVekil k
+     WHERE EXISTS (SELECT 1 FROM #Gelen g WHERE g.secimKod = k.secimKod AND g.plaka = k.plaka);
+
+    INSERT dbo.KaynakVekil (secimKod, plaka, kod, vekil)
+    SELECT g.secimKod, g.plaka, g.kod, g.vekil
+      FROM #GelenOy g
+     WHERE g.vekil > 0
+       AND EXISTS (SELECT 1 FROM #Gelen i WHERE i.secimKod = g.secimKod AND i.plaka = g.plaka);
+END";
+
     /// <summary>
     /// Kaynakta artik OLMAYAN kalemleri pakete "0 oy" olarak ekler.
     ///
@@ -844,6 +866,16 @@ VALUES(@kaynak, @dosya, @sira, @kabul, @il, @oy, @aciklama);", cn);
                     oy.Parameters.AddWithValue($"@s{i}", secimler[i]);
 
                 cevap.OySatiri = await oy.ExecuteNonQueryAsync(iptal);
+            }
+
+            await using (SqlCommand vekil = new(
+                $@"IF OBJECT_ID('dbo.KaynakVekil') IS NOT NULL
+                       DELETE FROM dbo.KaynakVekil WHERE secimKod IN ({liste});", cn, tx))
+            {
+                for (int i = 0; i < secimler.Count; i++)
+                    vekil.Parameters.AddWithValue($"@s{i}", secimler[i]);
+
+                await vekil.ExecuteNonQueryAsync(iptal);
             }
 
             await using (SqlCommand bitir = new("dbo.sp_BeslemeBitir", cn, tx)

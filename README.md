@@ -228,13 +228,21 @@ gönderir. Sayım başlamadan önce ve bittikten sonra uyarı verilmez.
 %7,00); baraj kontrolü yuvarlanmış oranla değil oy sayılarıyla yapılır,
 ittifakta üyelerin oyları toplanır.
 
-**Bilinen fark: milletvekili sayıları resmi sonuçla birebir tutmuyor.**
-Dağıtım il bazında yapılıyor; İstanbul, Ankara (3'er), İzmir ve Bursa (2'şer)
-seçim bölgesine ayrılmıyor, yurt dışı / gümrük oyları da dağıtıma girmiyor.
-Geçmiş seçimlerde fark birkaç sandalye: 2023'te AKP 264 (resmi 268), CHP 168
-(169), YSP 63 (61), MHP 52 (50), TİP 5 (4). Kaynakta seçim bölgesi satırları
-(`bolge_no > 0`) varsa besleme ve API bölge bazına çevrilebilir; kaynak
-ekibiyle teyit edilmeli.
+**Milletvekili sayıları kaynaktan gelir.** API vekilleri il bazında D'Hondt
+ile hesaplayabiliyor, ama resmi dağıtım seçim bölgesi bazında yapılıyor
+(İstanbul 3, Ankara 3, İzmir 2, Bursa 2) ve yurt dışı oyları da giriyor; il
+toplamından hesaplanınca birkaç sandalye şaşıyor (2023: AKP 264, resmi 268).
+Kaynak veritabanı doğru rakamı zaten yazıyor (`parti_oy.kazanilan_adet`; 2023
+toplamı 600 ve resmi sonuçla aynı). Besleme bu sayıyı oy satırıyla birlikte
+gönderir, API `KaynakVekil` tablosuna yazar (`sql/07_kaynak_vekil.sql`).
+
+- Bir ilin kaynak vekilleri o ilin kotasını **tam tutuyorsa** onlar kullanılır;
+  tutmuyorsa (kaynak vermedi, yarım yazdı) o ilde API kendi hesabına döner.
+- Seçimin `vekilKaynagi` alanı hangisinin kullanıldığını söyler: `KAYNAK`,
+  `HESAP` ya da `KARISIK`.
+- Yönetim panelinden bir ilin oyu elle düzeltilirse o ilin kaynak vekilleri
+  silinir (artık o oylara ait değil), bir sonraki besleme paketi geri yazar.
+- Tablo yoksa (betik çalıştırılmadıysa) API eskisi gibi kendisi hesaplar.
 
 **Provada denenecekler:** beslemeyi durdurup API'yi yeniden başlatmak (iki
 dakika sonra uyarı çıkmalı); kaynakta bir ilin sıfırlanması ve az sandıkla geri
@@ -332,6 +340,7 @@ yeni değer, açıklama. Canlı yayında ekrana yanlış bir sayı düştüğün
 | `04_degisiklik.sql` | Denetim kaydı tablosu |
 | `05_besleme.sql` | Besleme prosedürleri ve geçmişi — bu olmadan besleme çalışmaz |
 | `06_secim_ittifak.sql` | Seçim bazında ittifak üyeliği (`SecimIttifakKaynak`, `SecimIttifak`) |
+| `07_kaynak_vekil.sql` | Kaynağın yazdığı milletvekili sayıları (`KaynakVekil`) |
 
 ```
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\01_sema.sql
@@ -340,6 +349,7 @@ sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\03_ham_sandik.sql
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\04_degisiklik.sql
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\05_besleme.sql
 sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\06_secim_ittifak.sql
+sqlcmd -S "localhost\SQLEXPRESS" -E -C -i sql\07_kaynak_vekil.sql
 ```
 
 > **Kurulu bir veritabanında 02 ve 03 çalıştırılmaz.** `02_aktar.ps1` başta

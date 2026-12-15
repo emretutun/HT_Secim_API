@@ -126,6 +126,13 @@ public sealed class Secim
     /// </summary>
     [JsonIgnore] public string? BarajTipi { get; set; }
     [JsonIgnore] public int BarajOran { get; set; }
+
+    /// <summary>
+    /// Milletvekili sayilari nereden: KAYNAK (ajansin yazdigi), HESAP (API'nin
+    /// il bazinda D'Hondt'u) ya da KARISIK (bazi illerde kaynak rakami yok /
+    /// il kotasini tutmuyor, o illerde hesap). MV disinda null.
+    /// </summary>
+    [JsonPropertyName("vekilKaynagi")] public string? VekilKaynagi { get; set; }
 }
 
 /// <summary>
@@ -175,6 +182,9 @@ public sealed class Oy
 
     /// <summary> Sadece MV secimlerinde. Veritabaninda yok, D'Hondt ile hesaplaniyor. </summary>
     [JsonPropertyName("vekil")] public int Vekil { get; set; }
+
+    /// <summary> Kaynagin yazdigi vekil sayisi (dbo.KaynakVekil). Yoksa null. </summary>
+    [JsonIgnore] public int? KaynakVekil { get; set; }
 }
 
 /// <summary> /api/surum cevabi. Reji uygulamasi 25 saniyede bir bunu soruyor. </summary>

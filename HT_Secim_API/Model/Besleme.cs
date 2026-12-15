@@ -71,6 +71,13 @@ public sealed class BeslemeOy
     public string Kod { get; set; } = "";
 
     public long Sayi { get; set; }
+
+    /// <summary>
+    /// Kaynagin yazdigi kazanilan milletvekili sayisi. null: kaynak vermiyor,
+    /// API D'Hondt ile kendisi hesaplar.
+    /// </summary>
+    [Range(0, 1000)]
+    public int? Vekil { get; set; }
 }
 
 /// <summary>
