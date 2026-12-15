@@ -217,6 +217,13 @@ gelir, süre sayacı baştan başlar. API açıldıktan sonra `BeslemeSessizDaki
 boyunca **hiç nabız gelmezse** "BESLEME'den ... hiç nabız gelmedi" uyarısı
 çıkar; besleme kullanılmayan kurulumda `NabizBekle: false` ile kapatılır.
 
+**Provada denenecekler:** beslemeyi durdurup API'yi yeniden başlatmak (iki
+dakika sonra uyarı çıkmalı); kaynakta bir ilin sıfırlanması ve az sandıkla geri
+gelmesi (il bekletilmeli, diğerleri güncellenmeli); kaynakta bir parti
+satırının kalkması (`SATIR KALDIRILDI`); SQL Server'ı durdurup başlatmak
+(ekranlar son sağlam veriyle devam etmeli). Bunların ilk üçü kopya
+veritabanında denendi, gerçek besleme ile uçtan uca denenmedi.
+
 ---
 
 ## Neden hem toplu hem ayrıntılı uç var
