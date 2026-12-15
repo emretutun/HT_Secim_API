@@ -251,8 +251,11 @@ Kaynak veritabanı doğru rakamı zaten yazıyor (`parti_oy.kazanilan_adet`; 202
 toplamı 600 ve resmi sonuçla aynı). Besleme bu sayıyı oy satırıyla birlikte
 gönderir, API `KaynakVekil` tablosuna yazar (`sql/07_kaynak_vekil.sql`).
 
-- Bir ilin kaynak vekilleri o ilin kotasını **tam tutuyorsa** onlar kullanılır;
-  tutmuyorsa (kaynak vermedi, yarım yazdı) o ilde API kendi hesabına döner.
+- Kaynak bir il için vekil yazdıysa o kullanılır; yazmadıysa o ilde API kendi
+  hesabına döner. Kaynağın toplamı `Il.vekilKotasi` ile karşılaştırılmaz: kota
+  seçimden seçime değişir (2015'te meclis 550; 2023'te Kocaeli 14, Tunceli 1),
+  tabloda ise tek kota var. `Il.vekilKotasi` yalnızca API'nin kendi hesabında
+  kullanılır ve **yeni seçimin kotalarıyla güncellenmelidir**.
 - Seçimin `vekilKaynagi` alanı hangisinin kullanıldığını söyler: `KAYNAK`,
   `HESAP` ya da `KARISIK`.
 - Yönetim panelinden bir ilin oyu elle düzeltilirse o ilin kaynak vekilleri

@@ -211,12 +211,17 @@ public static class Hesap
             if (!IlMi(satir.Plaka)) continue;
             if (!vekilKotasi.TryGetValue(satir.Plaka, out int kota) || kota <= 0) continue;
 
-            // Kaynagin (ajansin) yazdigi vekil sayilari ilin kotasini TAM
-            // tutuyorsa onlar kullanilir: resmi dagitim secim bolgesi bazinda
-            // ve yurt disi oylariyla yapiliyor, il toplamindan hesaplamak
-            // birkac sandalye sasiyor. Tutmuyorsa (kaynak vermedi, yarim
-            // yazdi, il elle duzeltildi) o ilde kendi hesabimiza donulur.
-            if (satir.Oylar.Sum(o => o.KaynakVekil ?? 0) == kota)
+            // Kaynak (ajans) bu il icin vekil yazdiysa o kullanilir: resmi
+            // dagitim secim bolgesi bazinda ve yurt disi oylariyla yapiliyor,
+            // il toplamindan hesaplamak birkac sandalye sasiyor. Yazmadiysa
+            // (kaynak vermedi, il elle duzeltildi) kendi hesabimiza donulur.
+            //
+            // Kaynak toplami BIZIM il kotamizla karsilastirilmiyor: kota
+            // secimden secime degisiyor (2015'te meclis 550; 2023'te Kocaeli
+            // 14, Tunceli 1) ama Il tablosunda tek kota var. Ilk surum kotayi
+            // sart kosuyordu ve kaynagin dogru rakamini 2015'te 31 ilde
+            // reddedip yanlis kotayla hesapliyordu.
+            if (satir.Oylar.Sum(o => o.KaynakVekil ?? 0) > 0)
             {
                 foreach (Oy o in satir.Oylar) o.Vekil = o.KaynakVekil ?? 0;
                 kaynaktan++;
