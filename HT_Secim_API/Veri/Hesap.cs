@@ -198,6 +198,7 @@ public static class Hesap
                 if (ittifakOnce) DHondtIttifakOnce(satir, kota, girenler, partininIttifaki);
                 else DHondt(satir, kota, girenler);
                 hesapla++;
+                secim.VekilHesapIlleri.Add(satir.Plaka);
             }
 
             foreach (Oy o in satir.Oylar)

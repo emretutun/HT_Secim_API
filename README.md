@@ -243,6 +243,14 @@ gönderir, API `KaynakVekil` tablosuna yazar (`sql/07_kaynak_vekil.sql`).
 - Yönetim panelinden bir ilin oyu elle düzeltilirse o ilin kaynak vekilleri
   silinir (artık o oylara ait değil), bir sonraki besleme paketi geri yazar.
 - Tablo yoksa (betik çalıştırılmadıysa) API eskisi gibi kendisi hesaplar.
+- `KARISIK` durumunda reji ve C ekranına uyarı gider: "MV_2027: 3 ilde
+  milletvekili sayısı ajanstan değil, API hesabı (Ankara, …)". Operatör
+  tahmini rakamı ajans rakamı sanmasın diye.
+
+**Veritabanı koparsa.** API son okuduğu veriyi vermeye devam eder; sürüm
+değişmediği için ekranlar "veri güncel" derdi. Bu yüzden uyarıların başına
+"API veritabanına ulaşamıyor - ekrandaki veri 21:14 itibarıyla" yazılır,
+bağlantı gelince kendiliğinden kalkar.
 
 **Provada denenecekler:** beslemeyi durdurup API'yi yeniden başlatmak (iki
 dakika sonra uyarı çıkmalı); kaynakta bir ilin sıfırlanması ve az sandıkla geri

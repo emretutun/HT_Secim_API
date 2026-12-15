@@ -35,6 +35,30 @@ public sealed class VeriController : ControllerBase
 
     private readonly int durgunDakika;
 
+    /// <summary>
+    /// Bir secimde vekiller KISMEN kaynaktan geliyorsa, kalan illerdeki sayi
+    /// API'nin tahmini (il bazinda D'Hondt) ve ajansin rakamindan sasabilir.
+    /// Operator bunu ajans rakami sanmasin diye hangi iller oldugu yazilir.
+    ///
+    /// Hic kaynak rakami olmayan secimde (HESAP) uyari yok: o kurulumun
+    /// bilinen hali (tablo yok, XML kaynagi, ajans vekil yazmiyor).
+    /// </summary>
+    private static void VekilKaynaginiEkle(SecimVerisi v, BeslemeDurumu durum, Dictionary<int, string> adlar)
+    {
+        foreach (Secim s in v.Secimler)
+        {
+            if (s.VekilKaynagi != "KARISIK" || s.VekilHesapIlleri.Count == 0) continue;
+
+            IEnumerable<string> ilk = s.VekilHesapIlleri.Take(4)
+                .Select(p => adlar.TryGetValue(p, out string? ad) && ad.Length > 0 ? ad : "plaka " + p);
+
+            string fazla = s.VekilHesapIlleri.Count > 4 ? $" ve {s.VekilHesapIlleri.Count - 4} il daha" : "";
+
+            durum.Uyarilar.Add($"{s.Kod}: {s.VekilHesapIlleri.Count} ilde milletvekili sayısı ajanstan değil, " +
+                               $"API hesabı ({string.Join(", ", ilk)}{fazla})");
+        }
+    }
+
     private static readonly System.Globalization.CultureInfo Turkce = new("tr-TR");
 
     /// <summary>
@@ -140,6 +164,14 @@ public sealed class VeriController : ControllerBase
         BeslemeDurumu besleme = nabiz.Durum(p => adlar.TryGetValue(p, out string? ad) && ad.Length > 0
                                                  ? ad : "plaka " + p);
         DurganlariEkle(v, besleme);
+        VekilKaynaginiEkle(v, besleme, adlar);
+
+        // Veritabani yokken API son okudugu veriyi vermeye devam eder; surum
+        // degismedigi icin ekranlar "veri guncel" derdi. Uyarilarin BASINA.
+        if (depo.SonHata is not null)
+            besleme.Uyarilar.Insert(0, "API veritabanına ulaşamıyor - ekrandaki veri " +
+                (depo.SonBasariliOkuma == default ? "eski" : depo.SonBasariliOkuma.ToString("HH:mm") + " itibarıyla") +
+                ", yeni sonuçlar gelmiyor");
 
         return new SurumBilgisi
         {

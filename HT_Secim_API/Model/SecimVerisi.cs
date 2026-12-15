@@ -133,6 +133,9 @@ public sealed class Secim
     /// il kotasini tutmuyor, o illerde hesap). MV disinda null.
     /// </summary>
     [JsonPropertyName("vekilKaynagi")] public string? VekilKaynagi { get; set; }
+
+    /// <summary> KARISIK'ta: vekilleri API'nin hesapladigi iller. </summary>
+    [JsonIgnore] public List<int> VekilHesapIlleri { get; } = new();
 }
 
 /// <summary>
