@@ -217,6 +217,25 @@ gelir, süre sayacı baştan başlar. API açıldıktan sonra `BeslemeSessizDaki
 boyunca **hiç nabız gelmezse** "BESLEME'den ... hiç nabız gelmedi" uyarısı
 çıkar; besleme kullanılmayan kurulumda `NabizBekle: false` ile kapatılır.
 
+**Kaynak yeni sonuç yazmazsa.** Kaynak erişilebilir ama veri değişmiyorsa
+besleme "değişiklik yok" der ve nabız sürer; başka hiçbir uyarı çıkmaz. Bu
+yüzden API, sayımı süren (sandıkların bir kısmı açılmış, %99'undan azı) bir
+seçim `KaynakDurgunDakika` (15) boyunca değişmezse reji ve C ekranına
+"MV_2027: son değişiklik 15 dk önce (sandıkların %43,2'si açık)" uyarısı
+gönderir. Sayım başlamadan önce ve bittikten sonra uyarı verilmez.
+
+**Baraj ham oyla ölçülür.** Ekranda gösterilen oran yuvarlanmıştır (%6,996 →
+%7,00); baraj kontrolü yuvarlanmış oranla değil oy sayılarıyla yapılır,
+ittifakta üyelerin oyları toplanır.
+
+**Bilinen fark: milletvekili sayıları resmi sonuçla birebir tutmuyor.**
+Dağıtım il bazında yapılıyor; İstanbul, Ankara (3'er), İzmir ve Bursa (2'şer)
+seçim bölgesine ayrılmıyor, yurt dışı / gümrük oyları da dağıtıma girmiyor.
+Geçmiş seçimlerde fark birkaç sandalye: 2023'te AKP 264 (resmi 268), CHP 168
+(169), YSP 63 (61), MHP 52 (50), TİP 5 (4). Kaynakta seçim bölgesi satırları
+(`bolge_no > 0`) varsa besleme ve API bölge bazına çevrilebilir; kaynak
+ekibiyle teyit edilmeli.
+
 **Provada denenecekler:** beslemeyi durdurup API'yi yeniden başlatmak (iki
 dakika sonra uyarı çıkmalı); kaynakta bir ilin sıfırlanması ve az sandıkla geri
 gelmesi (il bekletilmeli, diğerleri güncellenmeli); kaynakta bir parti
@@ -378,6 +397,7 @@ bu yedek 2022 ve öncesine yüklenmez.
 | `CokusYuzde` | `1` | Toplam açılan sandık / oy bu yüzdeden fazla düşerse red. Tek bir il bunu kendi başına aşıyorsa o il bekletilir |
 | `SifirlananIlBekletme` | `10` | Bir seçimde bekletilecek il (sıfıra inen ya da tek başına eşiği aşan) sayısı en fazla buysa iller bekletilir, paket reddedilmez (0: kapalı) |
 | `CokusSifirlananIl` | `1` | Bekletme sınırı aşıldıktan sonra: sıfıra inen il sayısı buna ulaşırsa red |
+| `KaynakDurgunDakika` | `15` | Sayımı süren seçim bu kadar dakika değişmezse uyar. `0` = kapalı |
 | `NabizBekle` | `true` | API açıldıktan sonra hiç nabız gelmezse uyar. Besleme kullanılmıyorsa `false` |
 
 ### 3. Çalıştırma

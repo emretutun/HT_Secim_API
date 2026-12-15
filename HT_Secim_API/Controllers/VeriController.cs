@@ -27,6 +27,48 @@ public sealed class VeriController : ControllerBase
 
         // Veri bu kadar dakikadir degismiyorsa besleme durmus olabilir.
         bayatDakika = yapilandirma.GetValue("HtSecim:BayatDakika", 10);
+
+        // Sayimi SUREN bir secim bu kadar dakikadir degismiyorsa ekranlara
+        // uyari gider. 0 = kapali.
+        durgunDakika = yapilandirma.GetValue("HtSecim:KaynakDurgunDakika", 15);
+    }
+
+    private readonly int durgunDakika;
+
+    private static readonly System.Globalization.CultureInfo Turkce = new("tr-TR");
+
+    /// <summary>
+    /// Kaynak erisilebilir ama yeni sonuc yazmiyorsa besleme "degisiklik yok"
+    /// der, nabiz da surer: hicbir uyari cikmaz ve ekranlar eski rakamla
+    /// "veri guncel" gosterir. Burada sayimi suren (sandiklarin bir kismi
+    /// acilmis, hepsi degil) secimlerin son degisiklik zamanina bakiliyor.
+    ///
+    /// Sayim baslamadiysa ya da bittiyse verinin degismemesi normaldir,
+    /// uyari verilmez. "Bitti" olcutu sandiklarin %99'u: kesin sonuclarda
+    /// bile birkac sandik acilmamis kalir (2018: 180.543 / 180.556), tam
+    /// %100 beklenseydi gecmis secimler surekli uyari uretirdi.
+    /// </summary>
+    private void DurganlariEkle(SecimVerisi v, BeslemeDurumu durum)
+    {
+        if (durgunDakika <= 0) return;
+
+        foreach (Secim s in v.Secimler)
+        {
+            IlSonucu? ulke = s.Sonuclar.FirstOrDefault(x => x.Plaka == Hesap.TURKIYE);
+
+            if (ulke is null || ulke.Guncelleme == default) continue;
+            if (ulke.AcilanSandikAdet <= 0) continue;
+            if ((long)ulke.AcilanSandikAdet * 100 >= (long)ulke.ToplamSandik * 99) continue;
+
+            int dakika = (int)(DateTime.Now - ulke.Guncelleme).TotalMinutes;
+            if (dakika < durgunDakika) continue;
+
+            string sure = dakika < 120 ? dakika + " dk" : (dakika / 60) + " saat";
+            string acik = (ulke.AcilanSandik / 100.0).ToString("0.0", Turkce);
+
+            durum.Uyarilar.Add($"{s.Kod}: son değişiklik {sure} önce (sandıkların %{acik}'i açık) - " +
+                               "kaynak yeni sonuç yazmıyor olabilir");
+        }
     }
 
     /// <summary>
@@ -95,6 +137,10 @@ public sealed class VeriController : ControllerBase
             .GroupBy(i => i.Plaka)
             .ToDictionary(g => g.Key, g => g.First().Ad ?? "");
 
+        BeslemeDurumu besleme = nabiz.Durum(p => adlar.TryGetValue(p, out string? ad) && ad.Length > 0
+                                                 ? ad : "plaka " + p);
+        DurganlariEkle(v, besleme);
+
         return new SurumBilgisi
         {
             Surum      = (await depo.VeriJsonAsync(iptal)).surum,
@@ -103,8 +149,7 @@ public sealed class VeriController : ControllerBase
 
             // Surumu DEGISTIRMIYOR: reji surum numarasina bakip veri cekiyor,
             // uyarilar ayri alanda.
-            Besleme    = nabiz.Durum(p => adlar.TryGetValue(p, out string? ad) && ad.Length > 0
-                                          ? ad : "plaka " + p)
+            Besleme    = besleme
         };
     }
 

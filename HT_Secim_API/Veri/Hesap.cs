@@ -209,8 +209,11 @@ public static class Hesap
 
         bool ittifakUzerinden = secim.BarajTipi == "ITTIFAK";
 
-        // Ittifak barajinda olcut, ittifakin butun partilerinin toplam orani.
-        var ittifakOrani = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Baraj HAM OY SAYISIYLA olculur, ekranda gosterilen yuvarlanmis
+        // oranla degil: %6,996 ekranda %7,00 yazar ama baraji gecmemistir.
+        // Ittifakta da uyelerin yuvarlanmis oranlari toplanmaz, oylari
+        // toplanir (uc partinin yuvarlamasi 0,01 puan kaydirabilir).
+        var ittifakOyu = new Dictionary<string, long>(StringComparer.Ordinal);
 
         if (ittifakUzerinden)
         {
@@ -218,26 +221,36 @@ public static class Hesap
             {
                 if (!partininIttifaki.TryGetValue(o.Kod, out string? it) || string.IsNullOrEmpty(it)) continue;
 
-                ittifakOrani.TryGetValue(it, out int onceki);
-                ittifakOrani[it] = onceki + o.Oran;
+                ittifakOyu.TryGetValue(it, out long onceki);
+                ittifakOyu[it] = onceki + o.OySayisi;
             }
         }
 
         foreach (Oy o in ulke.Oylar)
         {
-            int olcut = o.Oran;
+            long olcut = o.OySayisi;
 
             if (ittifakUzerinden &&
                 partininIttifaki.TryGetValue(o.Kod, out string? it) &&
                 !string.IsNullOrEmpty(it))
             {
-                olcut = ittifakOrani[it];
+                olcut = ittifakOyu[it];
             }
 
-            if (olcut >= secim.BarajOran) girenler.Add(o.Kod);
+            if (BarajiGecti(olcut, ulke.GecerliOy, secim.BarajOran)) girenler.Add(o.Kod);
         }
 
         return girenler;
+    }
+
+    /// <summary>
+    /// oy / gecerliOy >= barajOran / 10000, bolme yapmadan (kesir hatasi yok).
+    /// </summary>
+    public static bool BarajiGecti(long oy, long gecerliOy, int barajOran)
+    {
+        if (gecerliOy <= 0) return false;
+
+        return oy * TAM >= (long)barajOran * gecerliOy;
     }
 
     /// <summary>
