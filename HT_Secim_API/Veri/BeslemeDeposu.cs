@@ -41,10 +41,12 @@ public sealed class BeslemeDeposu
     private readonly int cokusSifirlananIl;
 
     /// <summary>
-    /// Bir secimde acilan sandigi sifira inen il sayisi en fazla bu kadarsa
-    /// paket reddedilmez: o iller bu tur BEKLETILIR (yazilmaz, son saglam
-    /// haliyle kalir), geri kalan iller uygulanir. Tek il butun secimi
-    /// durdurmasin diye. Daha fazlasi il sorunu degil cokustur: red.
+    /// Bir secimde tek basina paketi reddettirecek il (acilan sandigi sifira
+    /// inen ya da kendi dususu secim toplaminin CokusYuzde'sini asan) sayisi
+    /// en fazla bu kadarsa paket reddedilmez: o iller bu tur BEKLETILIR
+    /// (yazilmaz, son saglam haliyle kalir), geri kalan iller uygulanir. Tek
+    /// il butun secimi durdurmasin diye. Daha fazlasi il sorunu degil
+    /// cokustur: red.
     /// 0 yazilirsa kapali (eski davranis: tek il paketi reddettirir).
     /// </summary>
     private readonly int sifirlananIlBekletme;
@@ -298,9 +300,10 @@ CREATE TABLE #GelenOy
     ///   buyuk ihtimalle gec gelen eski dosya.
     ///
     ///   SQL kaynagi: dusus ajansin duzeltmesi, kabul edilip UYARI olarak
-    ///   bildiriliyor. Acilan sandigi sifira inen il BEKLETILIYOR (o il
-    ///   yazilmaz, digerleri uygulanir). Yalnizca toplu cokus reddediliyor:
-    ///   cok sayida ilin sifirlanmasi ya da secim toplaminda buyuk dusus.
+    ///   bildiriliyor. Acilan sandigi sifira inen ya da kendi dususu tek
+    ///   basina cokus esigini asan il BEKLETILIYOR (o il yazilmaz, digerleri
+    ///   uygulanir). Yalnizca toplu cokus reddediliyor: cok sayida ilin
+    ///   sorunlu olmasi ya da kucuk dususlerin toplamda esigi asmasi.
     ///
     /// Bilinmeyen secim / il / kalem kodu reddettirmiyor, uyari uretiyor:
     /// ajans yeni bir parti eklediginde butun gece durmamali.
@@ -310,7 +313,7 @@ CREATE TABLE #GelenOy
     {
         if (DuzeltmeKabulEdilir(istek.Kaynak))
         {
-            await SifirlananIlleriBekletAsync(cn, tx, istek, cevap, iptal);
+            await SorunluIlleriBekletAsync(cn, tx, istek, cevap, iptal);
 
             string? cokus = await CokusVarMiAsync(cn, tx, iptal);
             if (cokus is not null) return cokus;
@@ -363,46 +366,91 @@ SELECT TOP 1 CONCAT('tanimsiz plaka: ', g.plaka)
     }
 
     /// <summary>
-    /// Acilan sandigi sifira inen illeri paketten ayirir.
+    /// Tek basina butun paketi reddettirecek illeri paketten ayirir.
     ///
-    /// Sifira inis duzeltme sayilmaz (ajans ili sifirlamis ya da okuma
-    /// bozuk), ama tek il yuzunden butun secimi reddetmek ekrani o il
-    /// duzelene kadar dondururdu. Bunun yerine il bu tur yazilmaz: son
-    /// saglam haliyle kalir, kaynakta yeniden sandik bildirince kendiliginden
-    /// guncellenir. Bir secimde sinirdan fazla il sifirlandiysa dokunulmaz;
-    /// onu asagidaki cokus kontrolu reddeder.
+    /// Iki durum:
+    ///   - ilin acilan sandigi SIFIRA indi (ajans ili sifirlamis ya da okuma
+    ///     bozuk);
+    ///   - ilin kendi dususu (acilan sandik ya da oy) secim toplaminin
+    ///     CokusYuzde'sini TEK BASINA asiyor. Sifirlanan il yeniden saymaya
+    ///     baslayip az sandikla geri geldiginde olan bu: il artik sifir degil
+    ///     ama dususu hala cok buyuk.
+    ///
+    /// Ikisi de duzeltme sayilmaz, ama tek il yuzunden butun secimi reddetmek
+    /// ekrani o il duzelene kadar dondururdu. Bunun yerine il bu tur yazilmaz:
+    /// son saglam haliyle kalir, kaynakta eski seviyesine yaklasinca
+    /// kendiliginden guncellenir. Boylece asagidaki cokus kontrolune yalnizca
+    /// kucuk dususler kalir: onu tek il degil, ancak YAYGIN bir dusus tetikler.
+    ///
+    /// Bir secimde sinirdan fazla il bu durumdaysa dokunulmaz; bu il sorunu
+    /// degil cokustur, onu cokus kontrolu reddeder.
     ///
     /// Bekletilen iller nabza da bildirilir: uzun surerse reji ve C ekraninda
     /// BESLEME UYARISI olarak gorunur.
     /// </summary>
-    private async Task SifirlananIlleriBekletAsync(SqlConnection cn, SqlTransaction tx,
+    private async Task SorunluIlleriBekletAsync(SqlConnection cn, SqlTransaction tx,
         BeslemeIstegi istek, BeslemeCevabi cevap, CancellationToken iptal)
     {
-        var sifirlanan = new Dictionary<string, List<(int Plaka, int Onceki)>>(StringComparer.OrdinalIgnoreCase);
+        var sorunlu = new Dictionary<string, List<(int Plaka, string Sebep)>>(StringComparer.OrdinalIgnoreCase);
 
         if (sifirlananIlBekletme > 0)
         {
             await using SqlCommand oku = new(@"
-SELECT g.secimKod, g.plaka, c.acilanSandik
-  FROM #Gelen g
-  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
- WHERE c.acilanSandik > 0 AND g.acilanSandik = 0
- ORDER BY g.secimKod, g.plaka;", cn, tx);
+WITH il AS (
+    SELECT g.secimKod, g.plaka,
+           c.acilanSandik AS onceki, g.acilanSandik AS yeni,
+           CASE WHEN g.acilanSandik < c.acilanSandik
+                THEN CAST(c.acilanSandik - g.acilanSandik AS BIGINT) ELSE 0 END AS sandikDusus
+      FROM #Gelen g
+      JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
+), oyIl AS (
+    SELECT g.secimKod, g.plaka,
+           SUM(CAST(c.oy AS BIGINT))                                                  AS mevcut,
+           SUM(CASE WHEN g.oy < c.oy THEN CAST(c.oy - g.oy AS BIGINT) ELSE 0 END)     AS oyDusus
+      FROM #GelenOy g
+      JOIN dbo.Oy c ON c.secimKod = g.secimKod AND c.plaka = g.plaka AND c.kod = g.kod
+     GROUP BY g.secimKod, g.plaka
+), st AS (
+    SELECT secimKod, SUM(CAST(onceki AS BIGINT)) AS mevcut FROM il GROUP BY secimKod
+), ot AS (
+    SELECT secimKod, SUM(mevcut) AS mevcut FROM oyIl GROUP BY secimKod
+)
+SELECT il.secimKod, il.plaka, il.onceki, il.yeni,
+       CASE WHEN il.onceki > 0 AND il.yeni = 0 THEN 1 ELSE 0 END                               AS sifir,
+       CASE WHEN st.mevcut > 0 AND il.sandikDusus * 100.0 > st.mevcut * @yuzde THEN 1 ELSE 0 END AS sandikBuyuk,
+       ISNULL(o.oyDusus, 0)                                                                    AS oyDusus
+  FROM il
+  JOIN st ON st.secimKod = il.secimKod
+  LEFT JOIN oyIl o ON o.secimKod = il.secimKod AND o.plaka = il.plaka
+  LEFT JOIN ot   ON ot.secimKod = il.secimKod
+ WHERE (il.onceki > 0 AND il.yeni = 0)
+    OR (st.mevcut > 0 AND il.sandikDusus * 100.0 > st.mevcut * @yuzde)
+    OR (ot.mevcut > 0 AND ISNULL(o.oyDusus, 0) * 100.0 > ot.mevcut * @yuzde)
+ ORDER BY il.secimKod, il.plaka;", cn, tx);
+
+            oku.Parameters.AddWithValue("@yuzde", cokusYuzde);
 
             await using SqlDataReader r = await oku.ExecuteReaderAsync(iptal);
 
             while (await r.ReadAsync(iptal))
             {
                 string secim = r.GetString(0);
+                int onceki = r.GetInt32(2);
+                int yeni = r.GetInt32(3);
 
-                if (!sifirlanan.TryGetValue(secim, out List<(int, int)>? l)) sifirlanan[secim] = l = new();
-                l.Add((r.GetInt32(1), r.GetInt32(2)));
+                string sebep =
+                    r.GetInt32(4) == 1 ? $"açılan sandık {onceki} -> 0"
+                  : r.GetInt32(5) == 1 ? $"açılan sandık {onceki} -> {yeni} (büyük düşüş)"
+                  :                      $"oy toplamı {r.GetInt64(6)} düştü (büyük düşüş)";
+
+                if (!sorunlu.TryGetValue(secim, out List<(int, string)>? l)) sorunlu[secim] = l = new();
+                l.Add((r.GetInt32(1), sebep));
             }
         }
 
         foreach (BeslemeSecim secim in istek.Secimler)
         {
-            sifirlanan.TryGetValue(secim.Kod, out List<(int Plaka, int Onceki)>? iller);
+            sorunlu.TryGetValue(secim.Kod, out List<(int Plaka, string Sebep)>? iller);
 
             // Sinirin ustu: il sorunu degil cokus. Satirlar yerinde kalir, red gelir.
             if (iller is null || iller.Count > sifirlananIlBekletme)
@@ -411,32 +459,25 @@ SELECT g.secimKod, g.plaka, c.acilanSandik
                 continue;
             }
 
-            await using (SqlCommand sil = new(@"
-DELETE o
-  FROM #GelenOy o
-  JOIN #Gelen g ON g.secimKod = o.secimKod AND g.plaka = o.plaka
-  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
- WHERE g.secimKod = @secim AND c.acilanSandik > 0 AND g.acilanSandik = 0;
-
-DELETE g
-  FROM #Gelen g
-  JOIN dbo.IlSonucu c ON c.secimKod = g.secimKod AND c.plaka = g.plaka
- WHERE g.secimKod = @secim AND c.acilanSandik > 0 AND g.acilanSandik = 0;", cn, tx))
+            foreach ((int plaka, string sebep) in iller)
             {
-                sil.Parameters.AddWithValue("@secim", secim.Kod);
-                await sil.ExecuteNonQueryAsync(iptal);
-            }
+                await using (SqlCommand sil = new(@"
+DELETE FROM #GelenOy WHERE secimKod = @secim AND plaka = @plaka;
+DELETE FROM #Gelen   WHERE secimKod = @secim AND plaka = @plaka;", cn, tx))
+                {
+                    sil.Parameters.AddWithValue("@secim", secim.Kod);
+                    sil.Parameters.AddWithValue("@plaka", plaka);
+                    await sil.ExecuteNonQueryAsync(iptal);
+                }
 
-            foreach ((int plaka, int onceki) in iller)
-            {
-                string d = $"{secim.Kod}/{plaka}: acilan sandik {onceki} -> 0";
+                string d = $"{secim.Kod}/{plaka}: {sebep}";
 
                 cevap.Uyarilar.Add("IL BEKLETILDI " + d);
-                log.LogWarning("IL BEKLETILDI (sandik sifira indi, yazilmadi): {Il}", d);
+                log.LogWarning("IL BEKLETILDI (yazilmadi, son saglam haliyle kaliyor): {Il}", d);
             }
 
             nabiz.ApiBekletilenler(secim.Kod,
-                iller.Select(i => (i.Plaka, $"açılan sandık {i.Onceki} -> 0, il bekletiliyor")).ToList());
+                iller.Select(i => (i.Plaka, i.Sebep + ", il bekletiliyor")).ToList());
         }
     }
 
@@ -726,6 +767,9 @@ VALUES(@kaynak, @dosya, @sira, @kabul, @il, @oy, @aciklama);", cn);
             cevap.Aciklama = $"{cevap.IlSayisi} il satiri / {cevap.OySatiri} oy satiri sifirlandi";
 
             await tx.CommitAsync(iptal);
+
+            // Sayaclar sifirdan basliyor: bekletilen il uyarisi asili kalmasin.
+            foreach (string secim in secimler) nabiz.SecimSerbest(secim);
 
             log.LogWarning("SAYACLAR SIFIRLANDI: {Secimler} - {Il} il, {Oy} oy satiri, surum {Surum}",
                 string.Join(", ", secimler), cevap.IlSayisi, cevap.OySatiri, cevap.Surum);

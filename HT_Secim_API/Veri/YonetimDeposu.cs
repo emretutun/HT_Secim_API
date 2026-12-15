@@ -20,10 +20,12 @@ public sealed class YonetimDeposu
 {
     private readonly string baglanti;
     private readonly ILogger<YonetimDeposu> log;
+    private readonly BeslemeNabzi nabiz;
 
-    public YonetimDeposu(IConfiguration yapilandirma, ILogger<YonetimDeposu> log)
+    public YonetimDeposu(IConfiguration yapilandirma, ILogger<YonetimDeposu> log, BeslemeNabzi nabiz)
     {
         this.log = log;
+        this.nabiz = nabiz;
 
         baglanti = yapilandirma.GetConnectionString("HtSecim")
                    ?? throw new InvalidOperationException(
@@ -193,6 +195,10 @@ UPDATE dbo.IlSonucu
             }
 
             await tx.CommitAsync(iptal);
+
+            // Il elle duzeltildi: API onu bekletiyorduysa uyarisi kalksin. Kaynak
+            // hala sorunluysa bir sonraki besleme paketi yeniden ekler.
+            if (degisen > 0) nabiz.IlSerbest(secimKod, plaka);
 
             log.LogInformation("Yonetim kaydi: {Secim}/{Plaka}, {Adet} alan degisti, kullanici {Kullanici}.",
                 secimKod, plaka, degisen, kullanici);

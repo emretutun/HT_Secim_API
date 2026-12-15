@@ -176,16 +176,28 @@ bir istemci hatası değil, normal bir iş sonucu.
 **Geri gitme koruması** kaynağa göre değişir. XML gibi dosya kaynaklarında
 açılan sandık ya da oy azalırsa dosyanın tamamı reddedilir (geç gelen eski
 dosya, ajans sıfırlanması). SQL kaynağında azalma ajansın **düzeltmesi**
-demektir: uyarıyla kabul edilir. Açılan sandığı **sıfıra inen il bekletilir**:
-o il yazılmaz, son sağlam haliyle kalır, diğer iller uygulanır; il yeniden
-sandık bildirince kendiliğinden güncellenir. Uzun sürerse BESLEME UYARISI
-olarak görünür. Yalnızca toplu çöküş (çok sayıda ilin sıfırlanması, toplamda
-büyük düşüş) paketin tamamını reddettirir. Eşikler `appsettings.json`'da.
+demektir: uyarıyla kabul edilir.
+
+**Tek il paketi reddettiremez.** İki durumda il **bekletilir** — o il yazılmaz,
+son sağlam haliyle kalır, diğer iller uygulanır:
+
+- ilin açılan sandığı sıfıra indi;
+- ilin kendi düşüşü (açılan sandık ya da oy) seçim toplamının `CokusYuzde`'sini
+  tek başına aşıyor. Sıfırlanan il yeniden saymaya başlayıp az sandıkla geri
+  geldiğinde olan budur.
+
+İl eski seviyesine yaklaşınca kendiliğinden güncellenir; uzun sürerse BESLEME
+UYARISI olarak görünür. Paketin tamamı yalnızca **yaygın** çöküşte reddedilir:
+bekletilecek il sayısı sınırı aşıyorsa ya da küçük düşüşler toplamda eşiği
+geçiyorsa. Eşikler `appsettings.json`'da.
 
 **Nabız:** besleme her turun sonunda karantinadaki illeri ve güncellenemeyen
 seçimleri bildirir. Bu bilgi `/api/v1/surum` cevabındaki `besleme` alanında
 reji ve C ekranına gider; orada **BESLEME UYARISI** olarak görünür. API'nin
-kendi beklettiği iller (sandığı sıfıra inenler) de aynı listeye eklenir.
+kendi beklettiği iller (sandığı sıfıra inen ya da büyük düşüş gösterenler) de
+aynı listeye eklenir. Bu liste exe'nin yanındaki `bekletilen.json` dosyasına
+yazılır: API yeniden başlasa da uyarı kaybolmaz. Seçim `sifirla` ile
+sıfırlanınca ya da il yönetim panelinden elle düzeltilince listeden çıkar.
 Uyarı, sorun `SorunGosterDakika` (varsayılan 2) dakikadan uzun sürerse çıkar.
 Bellekte tutulur; API yeniden başlarsa bir sonraki turda (≈20 sn) yeniden
 gelir, süre sayacı baştan başlar.
@@ -341,8 +353,8 @@ bu yedek 2022 ve öncesine yüklenmez.
 | Ayar | Varsayılan | Ne için |
 |---|---|---|
 | `DuzeltmeKabulKaynaklari` | `SQL` | Azalmanın düzeltme sayıldığı kaynaklar |
-| `CokusYuzde` | `1` | Toplam açılan sandık / oy bu yüzdeden fazla düşerse red |
-| `SifirlananIlBekletme` | `10` | Bir seçimde sıfıra inen il sayısı en fazla buysa iller bekletilir, paket reddedilmez (0: kapalı) |
+| `CokusYuzde` | `1` | Toplam açılan sandık / oy bu yüzdeden fazla düşerse red. Tek bir il bunu kendi başına aşıyorsa o il bekletilir |
+| `SifirlananIlBekletme` | `10` | Bir seçimde bekletilecek il (sıfıra inen ya da tek başına eşiği aşan) sayısı en fazla buysa iller bekletilir, paket reddedilmez (0: kapalı) |
 | `CokusSifirlananIl` | `1` | Bekletme sınırı aşıldıktan sonra: sıfıra inen il sayısı buna ulaşırsa red |
 
 ### 3. Çalıştırma

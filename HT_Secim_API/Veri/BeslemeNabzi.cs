@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HT_Secim_API.Model;
 
 namespace HT_Secim_API.Veri;
@@ -5,7 +6,8 @@ namespace HT_Secim_API.Veri;
 /// <summary>
 /// Besleme servisinin son nabzi: karantinadaki iller ve guncellenemeyen
 /// secimler. Bellekte duruyor; API yeniden baslarsa besleme bir sonraki
-/// turda (20 sn) yeniden bildiriyor.
+/// turda (20 sn) yeniden bildiriyor. API'nin kendi beklettigi iller ayrica
+/// bekletilen.json'a yaziliyor (asagida).
 ///
 /// Neden: veri dakikalarca degismediginde reji "rakamlar sakin" ile
 /// "besleme takildi"yi ayirt edemiyordu. Surum cevabina buradan uretilen
@@ -25,17 +27,88 @@ public sealed class BeslemeNabzi
     private DateTime sonZaman;
 
     /// <summary>
-    /// API'nin kendisinin beklettigi iller (acilan sandigi sifira inen):
-    /// (secim, plaka) -> sebep ve ilk goruldugu an. Besleme bunlari bilmez,
-    /// o yuzden nabizla gelmez; BeslemeDeposu her pakette bildirir.
+    /// API'nin kendisinin beklettigi iller (acilan sandigi sifira inen ya da
+    /// buyuk dusus gosteren): (secim, plaka) -> sebep ve ilk goruldugu an.
+    /// Besleme bunlari bilmez, o yuzden nabizla gelmez; BeslemeDeposu her
+    /// pakette bildirir.
+    ///
+    /// Besleme degismeyen veriyi yeniden gondermedigi icin bu liste bir sonraki
+    /// pakete kadar tazelenmez. Iki sonucu var, ikisi de burada karsilaniyor:
+    ///   - API yeniden baslarsa liste kaybolurdu: dosyaya yaziliyor, acilista
+    ///     geri okunuyor;
+    ///   - operator ili elle duzeltir ya da sayaclari sifirlarsa uyari asili
+    ///     kalirdi: IlSerbest / SecimSerbest ile siliniyor.
     /// </summary>
     private readonly Dictionary<(string Secim, int Plaka), (string Sebep, DateTime Ilk)> bekletilen = new();
 
-    public BeslemeNabzi(IConfiguration yapilandirma)
+    private readonly string dosya = Path.Combine(AppContext.BaseDirectory, "bekletilen.json");
+    private readonly ILogger<BeslemeNabzi> log;
+
+    private sealed record Kayit(string Secim, int Plaka, string Sebep, DateTime Ilk);
+
+    public BeslemeNabzi(IConfiguration yapilandirma, ILogger<BeslemeNabzi> log)
     {
+        this.log = log;
+
         gosterSaniye = (int)(60 * yapilandirma.GetValue("HtSecim:SorunGosterDakika", 2.0));
         sessizSaniye = (int)(60 * yapilandirma.GetValue("HtSecim:BeslemeSessizDakika", 2.0));
+
+        Yukle();
     }
+
+    private void Yukle()
+    {
+        try
+        {
+            if (!File.Exists(dosya)) return;
+
+            List<Kayit>? liste = JsonSerializer.Deserialize<List<Kayit>>(File.ReadAllText(dosya));
+            if (liste is null) return;
+
+            foreach (Kayit k in liste)
+                if (!string.IsNullOrEmpty(k.Secim))
+                    bekletilen[(k.Secim, k.Plaka)] = (k.Sebep ?? "", k.Ilk);
+
+            if (bekletilen.Count > 0)
+                log.LogWarning("Onceki calismadan {Adet} bekletilen il okundu", bekletilen.Count);
+        }
+        catch (Exception ex)
+        {
+            // Dosya bozuksa uyari listesi bos baslar; bir sonraki paket yeniden kurar.
+            log.LogWarning(ex, "bekletilen.json okunamadi, liste bos basliyor");
+        }
+    }
+
+    /// <summary> Kilit ALTINDA cagrilir. Yazilamazsa yalnizca kalicilik kaybolur. </summary>
+    private void Sakla()
+    {
+        try
+        {
+            List<Kayit> liste = bekletilen
+                .Select(k => new Kayit(k.Key.Secim, k.Key.Plaka, k.Value.Sebep, k.Value.Ilk)).ToList();
+
+            string gecici = dosya + ".tmp";
+            File.WriteAllText(gecici, JsonSerializer.Serialize(liste));
+            File.Move(gecici, dosya, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "bekletilen.json yazilamadi");
+        }
+    }
+
+    /// <summary> Il elle duzeltildi (yonetim paneli): artik bekletilmiyor sayilir. </summary>
+    public void IlSerbest(string secimKod, int plaka)
+    {
+        lock (kilit)
+        {
+            if (bekletilen.Remove((secimKod, plaka))) Sakla();
+        }
+    }
+
+    /// <summary> Secimin sayaclari sifirlandi: bekletilen il kalmadi. </summary>
+    public void SecimSerbest(string secimKod)
+        => ApiBekletilenler(secimKod, Array.Empty<(int, string)>());
 
     public void Kaydet(NabizIstegi istek)
     {
@@ -55,16 +128,26 @@ public sealed class BeslemeNabzi
         lock (kilit)
         {
             var kalan = new HashSet<int>(iller.Select(i => i.Plaka));
+            bool degisti = false;
 
             foreach (var anahtar in bekletilen.Keys
                          .Where(k => k.Secim == secimKod && !kalan.Contains(k.Plaka)).ToList())
+            {
                 bekletilen.Remove(anahtar);
+                degisti = true;
+            }
 
             foreach ((int plaka, string sebep) in iller)
             {
-                DateTime ilk = bekletilen.TryGetValue((secimKod, plaka), out var onceki) ? onceki.Ilk : DateTime.Now;
-                bekletilen[(secimKod, plaka)] = (sebep, ilk);
+                bool vardi = bekletilen.TryGetValue((secimKod, plaka), out var onceki);
+
+                if (!vardi || onceki.Sebep != sebep) degisti = true;
+
+                bekletilen[(secimKod, plaka)] = (sebep, vardi ? onceki.Ilk : DateTime.Now);
             }
+
+            // Cogu pakette liste bos ve degismiyor: diske dokunma.
+            if (degisti) Sakla();
         }
     }
 
@@ -86,7 +169,7 @@ public sealed class BeslemeNabzi
                            $"{Sure((int)(DateTime.Now - k.Deger.Ilk).TotalSeconds)} güncellenmiyor - {k.Deger.Sebep}");
 
         if (uzun.Count > 5)
-            d.Uyarilar.Add($"{uzun.Count - 5} il daha bekletiliyor (sandık sıfıra indi)");
+            d.Uyarilar.Add($"{uzun.Count - 5} il daha bekletiliyor");
     }
 
     /// <summary>
